@@ -3,6 +3,8 @@
 > 把「Opera 免费 VPN 落地 + Cloudflare WARP（MASQUE）」组合成一个可直接导入 mihomo（Clash Meta）的订阅。
 > 单一 `_worker.js`，零依赖，免费版 Cloudflare Workers / Pages 即可部署，自带浅色极简管理面板。
 
+**第一次部署？直接看 👉 [`DEPLOY.md` 保姆级部署教程](./DEPLOY.md)** —— 零基础照着点即可，含每一步操作、每个文件、每个变量的说明与故障排查。
+
 本工程由 [byJoey/warp-masque-actions](https://github.com/byJoey/warp-masque-actions) 的理念演化而来：把原 `warp-masque-actions` 的两份重复脚本（基础 MASQUE 与 MaskOverMasque 全家桶）合并为一份代码，用一个「运行模式」开关切换，并重写了界面与全部运行逻辑。原项目的版权与贡献仍归其作者所有（见[致谢](#致谢)）。
 
 > 许可协议：在 [byJoey/warp-masque-actions](https://github.com/byJoey/warp-masque-actions) 的 **MITNC-1.0** 基础上附加非商用条款，见 [`LICENSE`](./LICENSE) 与 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。
@@ -20,6 +22,8 @@
 - **界面**：纯本地渲染的浅色极简 SaaS 风格面板（5 页：概览 / 订阅 / 路由 / 设置 / 日志），深色模式跟随系统或手动切换，移动端底部导航；二维码纯前端生成（不经过第三方服务）。
 
 ## 快速部署（约 5 分钟）
+
+> 想要带截图的完整步骤（每个按钮点哪里、每一步校验什么、出错怎么办），请看 [`DEPLOY.md`](./DEPLOY.md)。下面是精简版。
 
 ### 方式 A：Cloudflare Pages（推荐，不用命令行）
 
@@ -126,7 +130,7 @@ node tools/preview-server.mjs 4599   # 假数据预览 UI → http://127.0.0.1:4
 
 ## 常见问题
 
-- **订阅返回 404**：确认路径与 `token` 正确；密码修改后主令牌会失效，需从面板重新复制链接（附加 Token 不受影响）。
+- **订阅返回 404**：确认路径与 `token` 正确；密码修改后所有订阅 Token（主令牌与附加 Token）都会失效，需从面板重新复制链接。
 - **订阅返回 503**：尚未注册 WARP 设备，或首次重建失败。打开面板看诊断 / 日志。
 - **面板提示「KV 未绑定」**：检查绑定变量名必须是大写 `KV`，且改完后重新部署。
 - **重建报 1015 / 冷却中**：WARP 设备注册有 35 秒冷却，Cloudflare 对同出口的过度注册会返回 1015 限流。等待 30 秒以上再试，不要连续点击。Cron 重建不会注册新的 WARP 设备。
