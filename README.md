@@ -46,6 +46,32 @@ npx wrangler deploy
 - usque：切到「usque JSON」。
 - 订阅路径可在「订阅」页改成任意 `^[A-Za-z0-9_-]{1,64}$` 字符串（保留字除外），旧路径立即 404。
 
+### 可选进阶：给管理面板域名开启 ECH
+
+先说边界，避免走弯路：
+
+- **MASQUE 节点本身用不了 ECH**：mihomo 的 `masque` 出站没有 ECH 配置项，Cloudflare WARP 的 MASQUE 接入点也不使用 ECH，所以在订阅节点里折腾 ECH 没有任何入口。
+- **有意义的是面板自己的域名**：ECH（Encrypted Client Hello）会把 TLS 握手里暴露的 SNI 也加密掉，让中间人看不到你在访问哪个域名。但它**只在自定义域名上可用**，`*.workers.dev` 不支持自定义 ECH。
+
+开启步骤（约 3 分钟）：
+
+1. **绑定自定义域**：Cloudflare 控制台 → Workers 和 Pages → 选中你的项目 → 设置 → 域和路由 → 添加自定义域（例如 `panel.example.com`），等待证书状态变为 Active。域名需已托管在同一个 Cloudflare 账号下。
+2. **开启 ECH**：控制台 → 网站 → 选中该域名 → SSL/TLS → 边缘证书 → 找到 **Encrypted Client Hello (ECH)** → 打开开关。
+3. **等待下发**：Cloudflare 会在该域名的 DNS 里自动发布一条含 `ech=` 的 HTTPS 记录，通常几分钟内生效。
+4. **用面板自带的诊断验证**：打开面板 → 设置 → 运行诊断 → 看「面板域名 ECH」一项；命中会显示已启用。也可以在终端自查：
+   ```bash
+   curl -s 'https://cloudflare-dns.com/dns-query?name=panel.example.com&type=HTTPS' \
+     -H 'accept: application/dns-json'
+   ```
+   返回的 Answer 里出现 `ech=` 即表示已发布。
+5. **客户端侧**：访问面板的浏览器/系统需开启 ECH 并使用支持 ECH 的 DoH（如 Cloudflare 1.1.1.1）；否则只是域名侧发布成功，客户端不一定用得上。
+
+说明与注意：
+
+- 换成自定义域后无需手动改设置：订阅请求会自动把新域名记进 `siteOrigin`，下次重建把 VPNGate 节点源地址一并更新。
+- 诊断显示「未查询到 HTTPS 记录」不代表出错：用 `*.workers.dev` 或还没开 ECH 时显示这条属于正常。
+- ECH 保护的是"访问面板时 SNI 不被中间人看到"，不改变订阅本身的凭据模型——token 仍然是密码，不要因为开了 ECH 就公开分享链接。
+
 ## 环境变量（可选）
 
 | 变量 | 作用 |
@@ -106,10 +132,14 @@ node tools/preview-server.mjs 4599   # 假数据预览 UI → http://127.0.0.1:4
 - **重建报 1015 / 冷却中**：WARP 设备注册有 35 秒冷却，Cloudflare 对同出口的过度注册会返回 1015 限流。等待 30 秒以上再试，不要连续点击。Cron 重建不会注册新的 WARP 设备。
 - **没有执行「注册内层」**：MoM 模式下若未注册内层设备，配置会自动跳过内层节点（仅少 13 个入口，不影响其他节点）。
 - **升级后令牌失效**：v2 的 Token 算法有变化，升级后需要重新从面板复制链接。
+- **诊断里 ECH 显示未查询到**：`*.workers.dev` 不支持自定义 ECH，或自定义域还没开 ECH。需要的话按上文「可选进阶：给管理面板域名开启 ECH」操作；MASQUE 节点本身不支持 ECH，不影响订阅使用。
 - **隐私**：订阅链接里的 Token 等价于密码，请勿公开分享；也建议不要在 Cloudflare 日志中保留完整 URL。
 
 ## 安全与合规
 
+- **架构边界：只生成配置，不中继流量。** 本项目的 Worker 只做一件事——生成订阅文本。订阅者实际连接的是 Cloudflare 官方 WARP（MASQUE）接入点与 Opera 免费 VPN 落地，**没有任何用户流量经过本项目部署的 Worker**。请保持这一边界：不要在同一个 Cloudflare 账号里再整合"在 Worker 内直接转发流量"的代理类项目（如 VLESS / Trojan / Shadowsocks over Workers 一类）。
+  - 原因：Cloudflare 自助服务条款 §2.2.1(j) 明确禁止使用其服务提供 VPN 或类似代理服务（2024-12-03 起），§2.2.1(b) 禁止将流量导向非 Cloudflare 分配的 IP（即"优选 IP"）。社区已有多起因 Worker 被判定为代理用途而导致整个账号被暂停、登录受阻的案例。这类项目与本文的"配置生成器"性质不同，合并后会把你托管本项目的账号一起置于风险中。
+  - 需要 VLESS / Trojan 节点时，请使用第三方服务商或自购服务器并在客户端直连，本面板最多做订阅合并/格式转换（纯文本），不要在 Worker 里转发。
 - 本工具仅做协议配置生成，不托管任何代理服务，也不提供任何网络内容。
 - 使用前请阅读 [`DISCLAIMER.md`](./DISCLAIMER.md)（中英双语免责声明），在所在地区法律法规允许的范围内使用。
 

@@ -12,6 +12,7 @@
 6. **禁止商用**：未经作者明确书面许可，不得将本项目或其衍生作品用于商业用途，包括但不限于销售、付费托管、捆绑商业产品、引流变现或以本项目名义提供有偿服务。
 7. **安全提示**：管理面板的访问密码与订阅 Token 等同于凭据，请妥善保管；因凭据泄露导致的一切损失由使用者自行承担。
 8. **权利主张**：如权利人认为本项目内容侵犯其合法权益，请联系作者并提供相关证明材料，作者将在核实后及时处理。
+9. **架构边界**：本项目仅生成订阅配置文本，不中继、不转发、不托管任何用户流量；部署后的 Worker 不参与订阅者的网络通信。作者不建议也不支持将本项目与"在 Cloudflare Workers 内直接转发流量"的代理类项目部署在同一 Cloudflare 账号下——此类用法可能违反 Cloudflare 服务条款（包括但不限于禁止使用其服务提供 VPN 或类似代理服务、禁止将流量导向非 Cloudflare 分配的 IP），并可能导致整个账号被暂停。由此产生的一切后果由使用者自行承担。
 
 ## English
 
@@ -23,3 +24,4 @@
 6. **No commercial use.** Without the author's express written permission, this project and any derivative work may not be used for commercial purposes, including but not limited to sale, paid hosting, bundling with commercial products, monetization, or offering paid services under this project's name.
 7. **Security notice.** The management password and subscription tokens are credentials; keep them confidential. Any loss resulting from leaked credentials is borne solely by the user.
 8. **Rights claims.** Rights holders who believe content in this project infringes their rights may contact the author with supporting documentation; the author will review and act promptly.
+9. **Architectural boundary.** This project only generates subscription configuration text. It does not relay, forward or host any user traffic; the deployed Worker does not participate in subscribers' network communication. The author does not recommend or support deploying this project in the same Cloudflare account as proxy projects that relay traffic directly inside Cloudflare Workers — such use may violate Cloudflare's Terms of Service (including the prohibition on using the Services to provide a VPN or other similar proxy services and on routing traffic to IP addresses not assigned by Cloudflare), and may result in suspension of the entire account. All consequences are borne solely by the user.
