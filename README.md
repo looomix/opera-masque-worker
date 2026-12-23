@@ -18,7 +18,7 @@
 - **规则与分流**：三分档规则集（完整 / 精简 / MRS 二进制规则，MRS 体积小、加载快）、广告拦截开关、规则源镜像（GitHub / jsDelivr / 自定义前缀）、自定义规则（白名单校验，防止 YAML 注入）、节点 Emoji 与 Qure 策略组图标。
 - **路由可调**：伪装 SNI 预设/自定义、内层拥塞控制（BBRv3 / BBR / Cubic / Reno）、外层 BBR 与 profile、IPv6、UDP、MTU。
 - **安全**：管理面板 Cookie 会话与订阅 Token 分离、CSRF/Origin 校验、CSP 与安全响应头、登录失败双层限速（15 分钟 8 次）、订阅路径可改、主令牌永不过期开关、多 Token（独立吊销/有效期/最近使用）。
-- **运维**：审计日志、一键诊断（含面板域名 ECH 检测）、Telegram / Webhook 通知、Cloudflare 用量查询、备份导出（默认脱敏）与恢复/重置、版本检查（可选）、定时重建（Cron 或“访问时懒重建”）。
+- **运维**：**完全按需生成**（订阅只在首次使用 / 手动刷新 / 修改设置时生成一次，之后长期有效；无 Cron 定时任务、无过期自动重建，平时拉取订阅只是只读缓存，不写 KV、不调外部接口）、审计日志、一键诊断（含面板域名 ECH 检测）、Telegram / Webhook 通知、Cloudflare 用量查询、备份导出（默认脱敏）与恢复/重置、版本检查（可选）。
 - **防偷看**：可选环境变量 `ACCESS_PASSWORD` 给整个站点加访问门禁（面板访问验证页 + 订阅链接 `&pw=` 校验，验证后 30 天免输）；未设置时保持「管理密码 + 随机订阅 Token」两层保护。
 - **界面**：Aurora Glass 毛玻璃风格面板（5 页：概览 / 订阅 / 路由 / 设置 / 日志），浅色 / 深色两套壁纸随主题切换并有跟随系统开关，桌面侧栏 + 移动端底部胶囊导航；二维码纯前端生成（不经过第三方服务）。
 
@@ -42,7 +42,7 @@ npx wrangler kv namespace create KV   # 把返回的 id 填进 wrangler.toml
 npx wrangler deploy
 ```
 
-`wrangler.toml` 已带 `[triggers] crons = ["0 */4 * * *"]`（每 4 小时定时重建）；不需要可在控制台关闭或删除该段。Pages 没有 Cron，订阅缓存过期后首次请求会自动懒重建，效果相同。
+默认**不配置 Cron 定时器**：订阅只在首次使用（注册 WARP 后第一次生成）、手动点「刷新订阅」、修改设置或恢复备份时才重建；生成后长期有效，之后客户端拉取订阅只是读取 KV 缓存（只读，不写入、不调用 Cloudflare/Opera 外部接口）。若之后节点失效，手动回面板点一次「刷新订阅」即可。
 
 ### 导入到客户端
 
@@ -99,7 +99,7 @@ npx wrangler deploy
 ```
 _worker.js              构建产物（部署这一个文件）
 src/
-  index.js              入口：路由、鉴权、CSRF、安全头、Cron
+  index.js              入口：路由、鉴权、CSRF、安全头
   store.js              KV 读写、重建与缓存、审计日志
   config.js             mihomo YAML 配置生成（规则集/策略组/节点命名/VPNGate provider）
   opera.js              Opera 免费 VPN 接口（注册设备 + discover 落地）
@@ -111,7 +111,7 @@ src/
   notify.js             通知（Telegram / Webhook）
   ui.js + client/*      服务端外壳 + 零依赖前端（app.css / app.js / qr.js）
 build.mjs               esbuild 打包成单文件
-tests/                  node:test 测试（29 项：单元 + Worker 端到端）
+tests/                  node:test 测试（30 项：单元 + Worker 端到端）
 tools/                  仅开发用：本地预览服务器、Edge 截图脚本
 ```
 
@@ -119,7 +119,7 @@ tools/                  仅开发用：本地预览服务器、Edge 截图脚本
 
 ```bash
 npm run build      # 打包 _worker.js
-npm test           # 29 项测试（无需网络）
+npm test           # 30 项测试（无需网络）
 npm run check      # 语法检查
 node tools/preview-server.mjs 4599   # 假数据预览 UI → http://127.0.0.1:4599
 ```
@@ -142,7 +142,7 @@ node tools/preview-server.mjs 4599   # 假数据预览 UI → http://127.0.0.1:4
 - **订阅返回 404**：确认路径与 `token` 正确；密码修改后所有订阅 Token（主令牌与附加 Token）都会失效，需从面板重新复制链接。
 - **订阅返回 503**：尚未注册 WARP 设备，或首次重建失败。打开面板看诊断 / 日志。
 - **面板提示「KV 未绑定」**：检查绑定变量名必须是大写 `KV`，且改完后重新部署。
-- **重建报 1015 / 冷却中**：WARP 设备注册有 35 秒冷却，Cloudflare 对同出口的过度注册会返回 1015 限流。等待 30 秒以上再试，不要连续点击。Cron 重建不会注册新的 WARP 设备。
+- **重建报 1015 / 冷却中**：WARP 设备注册有 35 秒冷却，Cloudflare 对同出口的过度注册会返回 1015 限流。等待 30 秒以上再试，不要连续点击。只有你以为曾手动配置过 Cron 时才需要到控制台删掉（v2.2 的 `scheduled` 已是空实现，即使残留触发器也不会读写或调用外部接口）。
 - **没有执行「注册内层」**：MoM 模式下若未注册内层设备，配置会自动跳过内层节点（仅少 13 个入口，不影响其他节点）。
 - **升级后令牌失效**：v2 的 Token 算法有变化，升级后需要重新从面板复制链接。
 - **诊断里 ECH 显示未查询到**：`*.workers.dev` 不支持自定义 ECH，或自定义域还没开 ECH。需要的话按上文「可选进阶：给管理面板域名开启 ECH」操作；MASQUE 节点本身不支持 ECH，不影响订阅使用。

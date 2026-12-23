@@ -601,16 +601,9 @@ export default {
     }
   },
 
-  // Cron Trigger：定时重建（wrangler.toml [triggers] crons）
-  async scheduled(event, env, ctx) {
-    if (!env || !env.KV) return;
-    const warp = await env.KV.get(K_WARP, "json");
-    if (!warp || !warp.privateKey) return;
-    try {
-      const state = await rebuild(env, { ctx, trigger: "cron" });
-      await addLog(env, "cron", `定时重建：${state.stats.combos} 个组合节点`);
-    } catch {
-      /* rebuild 已记录错误并推送通知 */
-    }
+  // 已停用定时重建：v2.2 起订阅只在首次使用 / 手动刷新 / 修改设置时生成，长期有效。
+  // 保留空实现以兼容 Cloudflare 控制台里可能残留的 Cron 触发器（不会做任何读写或外部请求）。
+  async scheduled() {
+    return;
   }
 };

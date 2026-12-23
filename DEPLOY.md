@@ -13,7 +13,7 @@
 3. [选一条路线：A / B / C](#3-选一条路线a--b--c)
 4. [路线 A：Cloudflare Pages 上传（图形界面，最推荐）](#4-路线-acloudflare-pages-上传图形界面最推荐)
 5. [路线 B：Cloudflare Workers 粘贴代码（图形界面，不用压缩文件）](#5-路线-bcloudflare-workers-粘贴代码图形界面不用压缩文件)
-6. [路线 C：wrangler 命令行（有定时任务，推荐长期用）](#6-路线-cwrangler-命令行有定时任务推荐长期用)
+6. [路线 C：wrangler 命令行（推荐长期用）](#6-路线-cwrangler-命令行推荐长期用)
 7. [第一次打开面板：初始化 + 生成订阅](#7-第一次打开面板初始化--生成订阅)
 8. [把订阅导入客户端](#8-把订阅导入客户端)
 9. [面板每个页面、每个开关说明](#9-面板每个页面每个开关说明)
@@ -55,11 +55,11 @@
 | --- | --- | --- | --- |
 | 适合谁 | 小白，不想装任何软件 | 小白，不想压缩文件 | 会用命令行 / 长期用 |
 | 要装东西吗 | 不用 | 不用 | 要装 Node.js |
-| 定时自动重建（Cron） | 无（订阅过期后有人访问会自动重建） | 无（同左） | **有**（每 4 小时） |
+| 更新方式 | 按需生成（首次使用 / 手动刷新才重建，无定时任务） | 同左 | 同左（默认不配 Cron） |
 | 之后换新版本 | 重新上传一次 `_worker.js` | 粘贴覆盖一次 | `npx wrangler deploy` |
 | 免费额度 | 一样 | 一样 | 一样 |
 
-> 第一次部署建议直接选 **路线 A** 或 **路线 B**。以后想加定时重建再补路线 C 也行，数据存在 KV 里不丢。
+> 第一次部署建议直接选 **路线 A** 或 **路线 B**。三条路线行为完全一致：订阅只在首次使用、手动点「刷新订阅」或修改设置时生成一次，之后长期有效，不会每天/每 4 小时自动重建。
 
 ---
 
@@ -141,9 +141,9 @@
 
 ---
 
-## 6. 路线 C：wrangler 命令行（有定时任务，推荐长期用）
+## 6. 路线 C：wrangler 命令行（推荐长期用）
 
-适合愿意装 Node.js 的人；带 `[triggers]` 定时任务（每 4 小时自动重建订阅）。
+适合愿意装 Node.js 的人；用法与路线 A/B 一致（按需生成、无定时任务），只是改用命令部署。
 
 1. 安装 **Node.js 22 LTS**（<https://nodejs.org> 下载安装包，一路下一步）。装完后打开终端（PowerShell / CMD）输入 `node -v` 能看到版本号即可。
 2. 进入本项目文件夹（解压后的工程根目录，里面能看到 `package.json`、`wrangler.toml`）：
@@ -211,7 +211,7 @@
 | Shadowrocket（小火箭） | **Shadowrocket** | 链接带 `&target=shadowrocket`，输出 56 条 `masque://` 节点，导入后添加订阅即可。 |
 | usque 客户端 | **usque JSON** | 链接带 `&target=usque`。 |
 
-- 客户端会自动每 4 小时（可在「路由」页改）来拉一次订阅；拉取时若配置没过期只是读缓存，不会重新注册。
+- 客户端会按「路由 → 客户端自动更新间隔」的间隔（默认 4 小时）来拉一次订阅；服务端只返回已生成的缓存（只读 KV），不会重新注册 WARP、不会调 Opera 接口、也不会写入 KV。
 - 二维码：安卓/小火箭可在客户端里扫码导入；用手机扫「订阅」页的二维码即可。
 
 ---
@@ -225,7 +225,7 @@
 | 右上角「刷新订阅」 | 重新注册 Opera 账号并重建订阅（约 3–6 秒），节点太旧/落地失效时点它。 |
 | 卡片「订阅节点」 | 组合节点总数 = 接入点数 × 落地数。 |
 | 卡片「MasqueOverMasque」 | 内层多跳入口数；未注册内层时该组不可用。 |
-| 卡片「距下次重建」 | 缓存还有多久过期（4 小时有效）。过期后下次订阅请求会自动重建。 |
+| 卡片「订阅有效期」 | 显示「长期有效」：订阅生成一次后一直复用，不再过期、不自动重建；需要更新时点「刷新订阅」。 |
 | 卡片「运行模式」 | 当前是 MoM 全家桶还是基础 MASQUE。 |
 | 快捷操作：刷新 | 等同顶部「刷新订阅」。 |
 | 快捷操作：注册 / 更换外层 WARP | 首次注册或更换 WARP 设备（35 秒冷却，勿连点）。 |
@@ -293,7 +293,7 @@
 | `KV`（KV 绑定） | Pages/Worker → 设置 → 绑定 → KV 命名空间 | **必须** | 变量名必须叫 `KV`（大写）；值选你创建的 KV 命名空间。名字不对会显示「缺少 KV 绑定」。 |
 | `ACCESS_PASSWORD`（环境变量） | Worker/Pages → 设置 → 变量和密钥（或 `wrangler.toml` 的 `[vars]`） | 可选（推荐） | 全站访问密码。设置后：面板所有页面先过「访问验证」（Cookie `om_gate` 30 天），除 `/api/vpngate` 外所有 `/api/*` 未验证返回 401，订阅链接必须带 `&pw=访问密码`。不设置则只由管理密码 + 订阅 Token 保护。 |
 | `UPDATE_REPO`（环境变量） | Worker/Pages → 设置 → 变量和密钥（或 `wrangler.toml` 的 `[vars]`） | 可选 | 格式 `用户名/仓库名`，例如 `looomix/opera-masque-worker`。不填则「检查更新」只提示未配置。 |
-| Cron 定时器 | Worker → 设置 → 触发器 → Cron（或 `wrangler.toml` 的 `[triggers]`） | 可选 | 默认 `0 */4 * * *`（每 4 小时）。Pages 不支持 Cron，靠订阅请求触发懒重建。 |
+| Cron 定时器 | Worker → 设置 → 触发器 → Cron | 不需要 | 默认不配置。订阅按需生成（首次使用 / 手动刷新），长期有效；即使之前在控制台配过残留 Cron，v2.2 的 `scheduled` 也是空实现，不会读写 KV 或调用外部接口，建议顺手删掉。 |
 
 ### 10.2 `wrangler.toml` 逐行说明
 
@@ -305,7 +305,7 @@
 | `workers_dev` | `true` | 是否启用 `*.workers.dev` 免费二级域名；想只走自定义域可改 `false`。 |
 | `[[kv_namespaces]] binding` | `KV` | 代码里读取的变量名，**必须是 `KV`**。 |
 | `[[kv_namespaces]] id` | `<your-kv-namespace-id>` | 你创建 KV 后的那个 id，路线 C 必须替换。 |
-| `[triggers] crons` | `["0 */4 * * *"]` | 定时重建订阅；不需要可整段删掉。 |
+| `[triggers] crons` | 无（默认不配置） | v2.2 起不再使用定时重建：订阅只在首次使用 / 手动刷新 / 修改设置时生成，避免定时调用外部接口与 KV 写入。自己需要定时重建才加回。 |
 
 > 项目默认不开启 `[observability]` Workers Logs，避免日志里记录带订阅 token 的 URL。自己需要排查时可以临时开，用完关掉。
 
@@ -362,8 +362,8 @@
 | `warp:device:inner` | 内层 WARP 设备（MoM 用） |
 | `warp:cooldown` | 35 秒注册冷却标记（TTL 60 秒） |
 | `opera:landings` | 上次抓到的 Opera 落地缓存（刷新失败时兜底） |
-| `config:yaml` | 生成的 Clash 订阅配置（约几百 KB，4 小时过期） |
-| `state:meta` | 订阅元信息：生成时间、过期时间、统计、SNI、传输参数、warnings |
+| `config:yaml` | 生成的 Clash 订阅配置（约几百 KB，长期有效，不自动过期；手动刷新或改设置才会覆盖） |
+| `state:meta` | 订阅元信息：生成时间、统计、SNI、传输参数、warnings（`expiresAt` 固定为 `null`，表示长期有效） |
 | `config:lastError` | 最近一次重建失败的原因 |
 | `rebuild:lock` | 重建互斥锁（防止并发重复重建，TTL 120 秒） |
 | `logs:audit` | 审计日志（最近 100 条） |
@@ -403,11 +403,11 @@
 | `build.mjs` | 构建脚本：用 esbuild 把 `src/` 和前端文件合成 `_worker.js`（`npm run build`） | 否（改源码才用） |
 | `package.json` | npm 配置：脚本 `build`/`test`/`check`，开发依赖 esbuild | 否 |
 | `package-lock.json` | 依赖版本锁定文件 | 否 |
-| `wrangler.toml` | wrangler 部署配置（名称、KV 绑定、Cron 定时） | 仅路线 C |
+| `wrangler.toml` | wrangler 部署配置（名称、KV 绑定、可选变量说明；默认无 Cron） | 仅路线 C |
 | `.gitignore` | git 忽略规则（node_modules、.wrangler 等） | 否 |
-| `.github/workflows/ci.yml` | GitHub Actions：自动构建、校验产物一致、语法检查、跑 29 项测试 | 否 |
-| `src/index.js` | Worker 入口：路由分发、登录态与 CSRF 校验、安全头、订阅响应、所有 `/api/*`、Cron 入口 `scheduled` | 否（已打进 `_worker.js`） |
-| `src/store.js` | KV 读写、默认设置、重建（rebuild/ensureConfig）、过期判断、审计日志 | 否 |
+| `.github/workflows/ci.yml` | GitHub Actions：自动构建、校验产物一致、语法检查、跑 30 项测试 | 否 |
+| `src/index.js` | Worker 入口：路由分发、登录态与 CSRF 校验、安全头、订阅响应、所有 `/api/*`（`scheduled` 为空实现，不做定时重建） | 否（已打进 `_worker.js`） |
+| `src/store.js` | KV 读写、默认设置、重建（rebuild/ensureConfig：已有订阅直接复用，不按时间过期）、审计日志 | 否 |
 | `src/config.js` | 核心：生成 mihomo YAML（节点组合、策略组、规则集三档、VPNGate provider、响应统计） | 否 |
 | `src/opera.js` | Opera 免费 VPN 接口：注册订阅者/设备/密码、discover 三区域落地 | 否 |
 | `src/warp.js` | Cloudflare WARP 客户端接口注册/更新设备，含 35 秒冷却与 1015/429 识别 | 否 |
@@ -467,9 +467,9 @@
 
 | 项目 | 免费额度 | 本项目消耗 |
 | --- | --- | --- |
-| Workers 请求 | 100,000 次/天 | 面板+订阅+Cron 每天约几百次 |
+| Workers 请求 | 100,000 次/天 | 面板 + 客户端拉订阅，每天约几十到几百次（拉订阅只读缓存） |
 | KV 读取 | 100,000 次/天 | 每次订阅命中缓存 1–2 次 |
-| KV 写入 | 1,000 次/天 | 每次重建约 5–6 次；Cron 每 4 小时重建 → 约 40 次/天 |
+| KV 写入 | 1,000 次/天 | 无定时任务：只在首次生成 / 手动刷新 / 改设置 / 登录等操作时写入，平时拉订阅是 0 写入 |
 
 正常个人自用基本不会碰到额度上限。
 
@@ -479,7 +479,7 @@
 - ❌ **不要公开分享订阅链接 / 二维码 / 面板截图里的链接**：token 等于密码，被刷会吃额度。
 - ❌ **不要在这个 Cloudflare 账号里部署"在 Worker 里直接转发流量"的项目**（VLESS / Trojan / Shadowsocks over Workers、反代、优选 IP 等）。Cloudflare 自助服务条款 §2.2.1(j) 禁止用其服务提供 VPN 或类似代理服务，§2.2.1(b) 禁止流量导向非 Cloudflare 分配的 IP；不管它，轻则限流，重则整个账号被暂停（连域名解析、Pages、KV 一起受影响）。本项目只生成配置文本，不中继流量，请保持这个边界。
 - ❌ **不要把 Workers Logs 长期开着**：日志可能记录带 token 的订阅 URL；`wrangler.toml` 默认没开 `[observability]`，别手动加回来。
-- ⚠️ **不要每天频繁手动刷新订阅**：没坏就不用管，4 小时会自动更新；只在节点失效时点一次。
+- ⚠️ 本项目已默认关闭定时重建：订阅只在首次生成、手动刷新或修改设置时才调用外部接口，平时不会自动更新；没坏就不用管，只在节点失效时手动点一次「刷新订阅」。
 
 ---
 

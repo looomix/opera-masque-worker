@@ -198,3 +198,14 @@ test("密码与路径校验", () => {
   assert.equal(normalizePath("bad/path"), null);
   assert.equal(normalizePath("with space"), null);
 });
+test("按需生成：已有订阅不再因过期自动重建", async () => {
+  const { ensureConfig, isFresh, K_CFG, K_STATE } = await import("../src/store.js");
+  const { FakeKV } = await import("./helpers.mjs");
+  assert.equal(isFresh({ expiresAt: null }), true);
+  assert.equal(isFresh({ expiresAt: "2000-01-01T00:00:00.000Z" }), false);
+  const kv = new FakeKV();
+  kv.map.set(K_CFG, { value: "cached-yaml" });
+  kv.map.set(K_STATE, { value: JSON.stringify({ expiresAt: "2000-01-01T00:00:00.000Z" }) });
+  const yaml = await ensureConfig({ KV: kv }, {});
+  assert.ok(yaml === "cached-yaml" || (yaml && yaml.value === "cached-yaml"));
+});

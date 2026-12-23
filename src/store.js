@@ -22,7 +22,9 @@ export const K_LOGS = "logs:audit";
 export const K_TOKENS = "auth:tokens";
 export const K_USAGE = "stat:usage:cache";
 
-export const TTL_MS = 4 * 3600 * 1e3;
+// 按需生成模式：订阅只在首次使用 / 手动刷新 / 修改设置时生成，之后长期有效、不设过期时间，
+// 不做定时或过期自动重建（避免无意义的 KV 写入与外部接口调用）。
+export const TTL_MS = 0;
 export const SKEW_MS = 10 * 60 * 1e3;
 export const DEFAULT_SUB = "sub";
 
@@ -292,7 +294,8 @@ export async function rebuild(env, { ctx = null, origin = "", trigger = "manual"
       version: VERSION,
       mode: settings.mode,
       updatedAt: new Date(now).toISOString(),
-      expiresAt: new Date(now + TTL_MS).toISOString(),
+      // 不设过期时间：生成一次后长期复用，只有手动刷新或修改设置才会重建
+      expiresAt: null,
       stats: built.stats,
       sni,
       transport: {
@@ -324,14 +327,18 @@ export async function rebuild(env, { ctx = null, origin = "", trigger = "manual"
 }
 
 export function isFresh(state) {
-  if (!state || !state.expiresAt) return false;
+  if (!state) return false;
+  // 新版本不再给订阅设置过期时间：没有 expiresAt 视为永久有效
+  if (!state.expiresAt) return true;
   return Date.parse(state.expiresAt) - SKEW_MS > Date.now();
 }
 
 export async function ensureConfig(env, { ctx = null, origin = "" } = {}) {
   const state = await env.KV.get(K_STATE, "json");
   const yaml = await env.KV.get(K_CFG);
-  if (yaml && isFresh(state)) {
+  // 已有订阅配置就直接返回：不再按时间过期，也不会在拉取订阅时自动重建
+  // （只有首次生成、手动「刷新订阅」、修改设置或恢复备份才会重建）
+  if (yaml) {
     // 站点地址变化（换了域名/Pages 域名）时记录，下次重建写入 VPNGate 节点源
     if (origin) {
       const settings = await getSettings(env);

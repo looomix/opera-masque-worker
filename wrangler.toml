@@ -13,8 +13,6 @@ id = "<your-kv-namespace-id>"
 # UPDATE_REPO = "looomix/opera-masque-worker"
 # ACCESS_PASSWORD = "换成一个你自己的访问密码"
 
-# 可选：每 4 小时自动重建订阅（免费版 Cron 也可用；不需要可整段删除）
-[triggers]
-crons = ["0 */4 * * *"]
-
-# 说明：默认不开启 [observability]，避免 Cloudflare Workers Logs 记录含 token 的订阅 URL。
+# 说明：
+# 1. 默认不配置 Cron 定时触发器：订阅只在首次使用 / 手动「刷新订阅」/ 修改设置时生成，之后长期有效，避免定时重建带来的外部接口调用与 KV 写入。
+# 2. 默认不开启 [observability]，避免 Cloudflare Workers Logs 记录含 token 的订阅 URL。

@@ -209,7 +209,7 @@
     if (!d.warp) return { k: "warn", t: "待初始化" };
     if (d.lastError) return { k: "err", t: "最近重建失败" };
     if (!d.state) return { k: "warn", t: "尚未生成订阅" };
-    if (Date.parse(d.state.expiresAt || 0) < Date.now()) return { k: "warn", t: "订阅待刷新" };
+    if (d.state.expiresAt && Date.parse(d.state.expiresAt) < Date.now()) return { k: "warn", t: "订阅待刷新" };
     return { k: "ok", t: "运行正常" };
   }
 
@@ -239,7 +239,7 @@
     html += '<div class="grid stats">' +
       '<div class="stat"><div class="k"><span class="stat-ico">' + I.nodes + '</span>订阅节点</div><div class="v">' + (st ? combos : "—") + '</div><div class="s">' + (st ? st.stats.entries + " 接入点 × " + st.stats.landings + " 落地" : "尚未生成") + "</div></div>" +
       '<div class="stat"><div class="k"><span class="stat-ico">' + I.layers + '</span>MasqueOverMasque</div><div class="v">' + (stt.mode === "mom" ? (st ? momN : "—") : "关闭") + '</div><div class="s">' + (stt.mode === "mom" ? (d.warpInner ? "内层已注册" : "未注册内层") : "基础模式") + "</div></div>" +
-      '<div class="stat"><div class="k"><span class="stat-ico">' + I.clock + '</span>距下次重建</div><div class="v">' + (st ? until(st.expiresAt) : "—") + '</div><div class="s">' + (st ? "上次更新 " + rel(st.updatedAt) : "尚未生成") + "</div></div>" +
+      '<div class="stat"><div class="k"><span class="stat-ico">' + I.clock + '</span>订阅有效期</div><div class="v">' + (st ? (st.expiresAt ? until(st.expiresAt) : "长期有效") : "—") + '</div><div class="s">' + (st ? "首次生成 " + rel(st.updatedAt) : "尚未生成") + "</div></div>" +
       '<div class="stat"><div class="k"><span class="stat-ico">' + I.gauge + '</span>运行模式</div><div class="v" style="font-size:20px;margin-top:9px">' + esc(modeName) + '</div><div class="s">' + esc(modeSub) + "</div></div>" +
       "</div>";
 
@@ -253,7 +253,7 @@
     }
 
     html += '<div class="cols"><div>' +
-      '<div class="card"><div class="card-h"><div><div class="card-t">快捷操作</div><div class="card-d">凭据刷新与设备注册都会消耗 Cloudflare 侧额度，按需操作即可。</div></div></div>' +
+      '<div class="card"><div class="card-h"><div><div class="card-t">快捷操作</div><div class="card-d">按需手动触发，不会自动定时重建；只在首次生成、修改设置或点下面按钮时才调用外部接口并写入 KV。</div></div></div>' +
       '<div class="row"><div><div class="row-t">刷新 Opera 凭据并重建订阅</div><div class="row-d">重新注册 Opera 临时账号、抓取亚洲 / 欧洲 / 美洲落地并生成配置。约 3–6 秒。</div></div><div class="row-r"><button class="btn sm" data-a="refresh">' + I.refresh + '刷新</button></div></div>' +
       '<div class="row"><div><div class="row-t">' + (d.warp ? "更换外层 WARP 设备" : "注册外层 WARP 设备") + '</div><div class="row-d">重新调用 Cloudflare 客户端接口注册 MASQUE 设备，会有 35 秒冷却；推送过多可能触发 1015 限流。</div></div><div class="row-r"><button class="btn sm" data-a="register">' + (d.warp ? "更换" : "注册") + "</button></div></div>" +
       (stt.mode === "mom" ? '<div class="row"><div><div class="row-t">' + (d.warpInner ? "更换内层 WARP 设备" : "注册内层 WARP 设备") + '</div><div class="row-d">MasqueOverMasque 的第二层隧道：本机 → WARP 直连 → 内层 MASQUE → 目标。未注册时自动跳过 MoM 节点。</div></div><div class="row-r"><button class="btn sm" data-a="registerInner">' + (d.warpInner ? "更换内层" : "注册内层") + "</button></div></div>" : "") +
@@ -360,7 +360,7 @@
       '<div style="margin-top:14px">' +
       switchRow("节点友好命名", "组合节点加地区 Emoji（🌏 亚洲1@…），便于在客户端里区分线路。", "prettyNames", stt.prettyNames) +
       '<div class="row"><div><div class="row-t">策略组图标</div><div class="row-d">使用 Qure 图标库（jsDelivr），客户端需联网加载图标。</div></div><div class="row-r"><input class="switch" type="checkbox" name="groupIcons"' + (stt.groupIcons ? " checked" : "") + "></div></div>" +
-      '<div class="row"><div><div class="row-t">客户端自动更新间隔（小时）</div><div class="row-d">写入 profile-update-interval 响应头，1–168。</div></div><div class="row-r"><input class="input" style="width:96px" type="number" name="updateInterval" min="1" max="168" value="' + esc(stt.updateInterval) + '"></div></div>' +
+      '<div class="row"><div><div class="row-t">客户端自动更新间隔（小时）</div><div class="row-d">仅写入 profile-update-interval 响应头；客户端到点只会重新拉取已生成的缓存（只读），不会触发重建或写入 KV。</div></div><div class="row-r"><input class="input" style="width:96px" type="number" name="updateInterval" min="1" max="168" value="' + esc(stt.updateInterval) + '"></div></div>' +
       '<div class="row"><div><div class="row-t">订阅名称</div><div class="row-d">显示在客户端配置列表与 profile-title 响应头。</div></div><div class="row-r"><input class="input" style="width:200px" name="profileName" maxlength="40" value="' + esc(stt.profileName) + '"></div></div>' +
       "</div>" +
       '<div class="btn-row" style="margin-top:14px"><button class="btn" type="submit">保存分流设置</button></div></form></div>';

@@ -1,5 +1,5 @@
 // src/util.js
-var VERSION = "2.1.0";
+var VERSION = "2.2.0";
 var enc = new TextEncoder();
 var b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
 function b64utf8(str) {
@@ -1649,7 +1649,6 @@ var K_LOCK = "rebuild:lock";
 var K_LANDINGS = "opera:landings";
 var K_LOGS = "logs:audit";
 var K_TOKENS = "auth:tokens";
-var TTL_MS2 = 4 * 3600 * 1e3;
 var SKEW_MS = 10 * 60 * 1e3;
 var DEFAULT_SUB = "sub";
 var CC_MODES = ["cubic", "bbr", "bbr3", "reno"];
@@ -1896,7 +1895,8 @@ async function rebuild(env, { ctx = null, origin = "", trigger = "manual" } = {}
       version: VERSION,
       mode: settings.mode,
       updatedAt: new Date(now).toISOString(),
-      expiresAt: new Date(now + TTL_MS2).toISOString(),
+      // 不设过期时间：生成一次后长期复用，只有手动刷新或修改设置才会重建
+      expiresAt: null,
       stats: built.stats,
       sni,
       transport: {
@@ -1927,14 +1927,10 @@ async function rebuild(env, { ctx = null, origin = "", trigger = "manual" } = {}
     throw e;
   }
 }
-function isFresh(state) {
-  if (!state || !state.expiresAt) return false;
-  return Date.parse(state.expiresAt) - SKEW_MS > Date.now();
-}
 async function ensureConfig(env, { ctx = null, origin = "" } = {}) {
   const state = await env.KV.get(K_STATE, "json");
   const yaml = await env.KV.get(K_CFG);
-  if (yaml && isFresh(state)) {
+  if (yaml) {
     if (origin) {
       const settings = await getSettings(env);
       if (settings.siteOrigin !== origin) {
@@ -2025,8 +2021,8 @@ async function runDiagnose(env, { host } = {}) {
   }
   add(
     "订阅配置缓存",
-    cfg ? isFresh(state) ? "ok" : "warn" : "warn",
-    cfg ? `${(cfg.length / 1024).toFixed(0)} KB · ${isFresh(state) ? "有效" : "已过期，下次拉取时自动重建"}` : "尚未生成，请点「刷新订阅」"
+    cfg ? "ok" : "warn",
+    cfg ? `${(cfg.length / 1024).toFixed(0)} KB · 有效（按需生成，不自动重建）` : "尚未生成，请点「刷新订阅」"
   );
   add(
     "最近重建",
@@ -2954,7 +2950,7 @@ var CLIENT_JS = `// 轻量二维码编码器（Byte 模式 / ECC M / 版本 1-20
     if (!d.warp) return { k: "warn", t: "待初始化" };
     if (d.lastError) return { k: "err", t: "最近重建失败" };
     if (!d.state) return { k: "warn", t: "尚未生成订阅" };
-    if (Date.parse(d.state.expiresAt || 0) < Date.now()) return { k: "warn", t: "订阅待刷新" };
+    if (d.state.expiresAt && Date.parse(d.state.expiresAt) < Date.now()) return { k: "warn", t: "订阅待刷新" };
     return { k: "ok", t: "运行正常" };
   }
 
@@ -2984,7 +2980,7 @@ var CLIENT_JS = `// 轻量二维码编码器（Byte 模式 / ECC M / 版本 1-20
     html += '<div class="grid stats">' +
       '<div class="stat"><div class="k"><span class="stat-ico">' + I.nodes + '</span>订阅节点</div><div class="v">' + (st ? combos : "—") + '</div><div class="s">' + (st ? st.stats.entries + " 接入点 × " + st.stats.landings + " 落地" : "尚未生成") + "</div></div>" +
       '<div class="stat"><div class="k"><span class="stat-ico">' + I.layers + '</span>MasqueOverMasque</div><div class="v">' + (stt.mode === "mom" ? (st ? momN : "—") : "关闭") + '</div><div class="s">' + (stt.mode === "mom" ? (d.warpInner ? "内层已注册" : "未注册内层") : "基础模式") + "</div></div>" +
-      '<div class="stat"><div class="k"><span class="stat-ico">' + I.clock + '</span>距下次重建</div><div class="v">' + (st ? until(st.expiresAt) : "—") + '</div><div class="s">' + (st ? "上次更新 " + rel(st.updatedAt) : "尚未生成") + "</div></div>" +
+      '<div class="stat"><div class="k"><span class="stat-ico">' + I.clock + '</span>订阅有效期</div><div class="v">' + (st ? (st.expiresAt ? until(st.expiresAt) : "长期有效") : "—") + '</div><div class="s">' + (st ? "首次生成 " + rel(st.updatedAt) : "尚未生成") + "</div></div>" +
       '<div class="stat"><div class="k"><span class="stat-ico">' + I.gauge + '</span>运行模式</div><div class="v" style="font-size:20px;margin-top:9px">' + esc(modeName) + '</div><div class="s">' + esc(modeSub) + "</div></div>" +
       "</div>";
 
@@ -2998,7 +2994,7 @@ var CLIENT_JS = `// 轻量二维码编码器（Byte 模式 / ECC M / 版本 1-20
     }
 
     html += '<div class="cols"><div>' +
-      '<div class="card"><div class="card-h"><div><div class="card-t">快捷操作</div><div class="card-d">凭据刷新与设备注册都会消耗 Cloudflare 侧额度，按需操作即可。</div></div></div>' +
+      '<div class="card"><div class="card-h"><div><div class="card-t">快捷操作</div><div class="card-d">按需手动触发，不会自动定时重建；只在首次生成、修改设置或点下面按钮时才调用外部接口并写入 KV。</div></div></div>' +
       '<div class="row"><div><div class="row-t">刷新 Opera 凭据并重建订阅</div><div class="row-d">重新注册 Opera 临时账号、抓取亚洲 / 欧洲 / 美洲落地并生成配置。约 3–6 秒。</div></div><div class="row-r"><button class="btn sm" data-a="refresh">' + I.refresh + '刷新</button></div></div>' +
       '<div class="row"><div><div class="row-t">' + (d.warp ? "更换外层 WARP 设备" : "注册外层 WARP 设备") + '</div><div class="row-d">重新调用 Cloudflare 客户端接口注册 MASQUE 设备，会有 35 秒冷却；推送过多可能触发 1015 限流。</div></div><div class="row-r"><button class="btn sm" data-a="register">' + (d.warp ? "更换" : "注册") + "</button></div></div>" +
       (stt.mode === "mom" ? '<div class="row"><div><div class="row-t">' + (d.warpInner ? "更换内层 WARP 设备" : "注册内层 WARP 设备") + '</div><div class="row-d">MasqueOverMasque 的第二层隧道：本机 → WARP 直连 → 内层 MASQUE → 目标。未注册时自动跳过 MoM 节点。</div></div><div class="row-r"><button class="btn sm" data-a="registerInner">' + (d.warpInner ? "更换内层" : "注册内层") + "</button></div></div>" : "") +
@@ -3105,7 +3101,7 @@ var CLIENT_JS = `// 轻量二维码编码器（Byte 模式 / ECC M / 版本 1-20
       '<div style="margin-top:14px">' +
       switchRow("节点友好命名", "组合节点加地区 Emoji（🌏 亚洲1@…），便于在客户端里区分线路。", "prettyNames", stt.prettyNames) +
       '<div class="row"><div><div class="row-t">策略组图标</div><div class="row-d">使用 Qure 图标库（jsDelivr），客户端需联网加载图标。</div></div><div class="row-r"><input class="switch" type="checkbox" name="groupIcons"' + (stt.groupIcons ? " checked" : "") + "></div></div>" +
-      '<div class="row"><div><div class="row-t">客户端自动更新间隔（小时）</div><div class="row-d">写入 profile-update-interval 响应头，1–168。</div></div><div class="row-r"><input class="input" style="width:96px" type="number" name="updateInterval" min="1" max="168" value="' + esc(stt.updateInterval) + '"></div></div>' +
+      '<div class="row"><div><div class="row-t">客户端自动更新间隔（小时）</div><div class="row-d">仅写入 profile-update-interval 响应头；客户端到点只会重新拉取已生成的缓存（只读），不会触发重建或写入 KV。</div></div><div class="row-r"><input class="input" style="width:96px" type="number" name="updateInterval" min="1" max="168" value="' + esc(stt.updateInterval) + '"></div></div>' +
       '<div class="row"><div><div class="row-t">订阅名称</div><div class="row-d">显示在客户端配置列表与 profile-title 响应头。</div></div><div class="row-r"><input class="input" style="width:200px" name="profileName" maxlength="40" value="' + esc(stt.profileName) + '"></div></div>' +
       "</div>" +
       '<div class="btn-row" style="margin-top:14px"><button class="btn" type="submit">保存分流设置</button></div></form></div>';
@@ -4087,16 +4083,10 @@ var index_default = {
       return json({ ok: false, error: String(e?.message || e) }, 500);
     }
   },
-  // Cron Trigger：定时重建（wrangler.toml [triggers] crons）
-  async scheduled(event, env, ctx) {
-    if (!env || !env.KV) return;
-    const warp = await env.KV.get(K_WARP, "json");
-    if (!warp || !warp.privateKey) return;
-    try {
-      const state = await rebuild(env, { ctx, trigger: "cron" });
-      await addLog(env, "cron", `定时重建：${state.stats.combos} 个组合节点`);
-    } catch {
-    }
+  // 已停用定时重建：v2.2 起订阅只在首次使用 / 手动刷新 / 修改设置时生成，长期有效。
+  // 保留空实现以兼容 Cloudflare 控制台里可能残留的 Cron 触发器（不会做任何读写或外部请求）。
+  async scheduled() {
+    return;
   }
 };
 export {

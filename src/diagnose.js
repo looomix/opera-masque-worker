@@ -1,7 +1,7 @@
 // 一键诊断：KV / 密码 / WARP / 配置缓存 / Opera 落地 / Token / VPNGate / 最近错误 / 面板 ECH
 import { VERSION, fetchWithTimeout } from "./util.js";
 import {
-  getSettings, K_CRED, K_WARP, K_WARP_INNER, K_CFG, K_STATE, K_ERR, K_LANDINGS, K_TOKENS, isFresh
+  getSettings, K_CRED, K_WARP, K_WARP_INNER, K_CFG, K_STATE, K_ERR, K_LANDINGS, K_TOKENS
 } from "./store.js";
 
 /**
@@ -73,8 +73,8 @@ export async function runDiagnose(env, { host } = {}) {
   }
   add(
     "订阅配置缓存",
-    cfg ? (isFresh(state) ? "ok" : "warn") : "warn",
-    cfg ? `${(cfg.length / 1024).toFixed(0)} KB · ${isFresh(state) ? "有效" : "已过期，下次拉取时自动重建"}` : "尚未生成，请点「刷新订阅」"
+    cfg ? "ok" : "warn",
+    cfg ? `${(cfg.length / 1024).toFixed(0)} KB · 有效（按需生成，不自动重建）` : "尚未生成，请点「刷新订阅」"
   );
   add(
     "最近重建",
