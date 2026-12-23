@@ -1,4 +1,4 @@
-// opera-masque-worker 入口：路由 / 认证 / 订阅输出 / 管理 API / Cron
+// opera-masque-worker 入口：路由 / 认证 / 订阅输出 / 管理 API
 import { VERSION, b64utf8, clampInt, fetchWithTimeout, json, readJson, safeEqual } from "./util.js";
 import { SNI_PRESETS, DEFAULT_SNI, normalizeSni, resolveSni } from "./sni.js";
 import { buildShadowrocketLinks, buildUsqueConfig, VG_COUNTRY_KEYS } from "./config.js";
@@ -91,7 +91,7 @@ async function handleSubscription(req, env, ctx, url, settings) {
   if (target === "shadowrocket" || target === "sr") {
     const warp = await env.KV.get(K_WARP, "json");
     if (!warp || !warp.privateKey) return notFound();
-    const text = buildShadowrocketLinks(warp, { sni: resolveSni(settings) });
+    const text = buildShadowrocketLinks(warp);
     return new Response(text, {
       status: 200,
       headers: {

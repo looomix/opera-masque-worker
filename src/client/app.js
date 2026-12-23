@@ -72,6 +72,10 @@
   async function api(path, opts) {
     var r = await fetch(path, opts || {});
     var j = await r.json().catch(function () { return { ok: false, error: "HTTP " + r.status }; });
+    if (r.status === 401 && path !== "/login" && path !== "/gate" && path !== "/api/setup") {
+      location.href = "/";
+      throw new Error("登录已失效，请重新登录");
+    }
     if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status));
     return j;
   }
@@ -276,7 +280,7 @@
       '<button class="btn primary" data-a="copy" data-v="' + f + '">' + I.copy + '复制</button>' +
       '<button class="btn" data-a="dl" data-v="' + f + '">' + I.download + '下载</button>' +
       '<button class="btn" data-a="qr">' + I.qr + '二维码</button></div>' +
-      '<div class="seg hide-m" style="margin-top:12px;display:none" id="fmtMobile">' + Object.keys(FORMATS).map(function (k) {
+      '<div class="seg" style="margin-top:12px;display:none" id="fmtMobile">' + Object.keys(FORMATS).map(function (k) {
         return '<button type="button" data-a="fmt" data-v="' + k + '" class="' + (k === f ? "on" : "") + '">' + esc(FORMATS[k].t) + "</button>";
       }).join("") + "</div>" +
       (S.ui.qr && link ? '<div class="qr">' + QR.svg(link, { border: 4 }) + '<div class="hint">使用客户端扫码导入 · 本地生成，不经过第三方</div></div>' : "") +
@@ -461,9 +465,6 @@
     var html = p === "sub" ? renderSub() : p === "routing" ? renderRouting() : p === "settings" ? renderSettings() : p === "logs" ? renderLogs() : renderOverview();
     v.innerHTML = html;
     $$(".nav a").forEach(function (a) { a.classList.toggle("on", a.getAttribute("data-p") === p); });
-    if (p === "routing") {
-      // 分段控件由 data-a=seg 写入 hidden input
-    }
     // 移动端格式切换显示
     var fm = $("#fmtMobile");
     if (fm) fm.style.display = window.matchMedia("(max-width:860px)").matches ? "" : "none";
@@ -567,7 +568,7 @@
       if (name === "mode") {
         post("/api/settings/general", { mode: v }).then(function (j) {
           return reload().then(function () { render(); toast(j.warning ? ("已切换模式，但重建提示：" + j.warning) : "已切换为" + (v === "mom" ? " MoM 全家桶" : "基础 MASQUE"), j.warning ? "" : "ok"); });
-        }).catch(function (e) { toast(e.message, "err"); });
+        }).catch(function (e) { render(); toast(e.message, "err"); });
       }
     },
     async toggleNever(el) {
@@ -725,14 +726,20 @@
     if (!el) return;
     var name = el.getAttribute("data-a");
     if (name === "toggleNever") return;
-    if (A[name]) { e.preventDefault(); A[name](el, e); }
+    if (A[name]) {
+      e.preventDefault();
+      Promise.resolve(A[name](el, e)).catch(function (err) { toast((err && err.message) || "操作失败", "err"); });
+    }
   });
   document.addEventListener("change", function (e) {
     var el = e.target;
-    if (el && el.getAttribute && el.getAttribute("data-a") === "toggleNever") A.toggleNever(el);
-    if (el && el.classList && el.classList.contains("chip")) {
-      var cb = el.querySelector("input");
-      if (cb) el.classList.toggle("on", cb.checked);
+    if (el && el.getAttribute && el.getAttribute("data-a") === "toggleNever") {
+      A.toggleNever(el).catch(function (err) { toast((err && err.message) || "操作失败", "err"); });
+    }
+    var chip = el && el.closest ? el.closest(".chip") : null;
+    if (chip) {
+      var cb = chip.querySelector("input");
+      if (cb) chip.classList.toggle("on", cb.checked);
     }
   });
   document.addEventListener("submit", function (e) {
@@ -740,7 +747,7 @@
     if (!f) return;
     e.preventDefault();
     var h = FORMS[f.getAttribute("data-form")];
-    if (h) h(readForm(f), f);
+    if (h) Promise.resolve(h(readForm(f), f)).catch(function (err) { toast((err && err.message) || "操作失败", "err"); });
   });
   window.addEventListener("hashchange", function () { S.ui.qr = false; render(); });
 

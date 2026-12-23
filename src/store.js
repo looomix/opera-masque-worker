@@ -348,5 +348,8 @@ export async function ensureConfig(env, { ctx = null, origin = "" } = {}) {
     return await env.KV.get(K_CFG);
   } catch {
     return yaml || null;
+  } finally {
+    // 重建结束即释放锁，失败后可立即重试（成功时因已有 yaml 也不会再走到这里）
+    await env.KV.delete(K_LOCK).catch(() => {});
   }
 }

@@ -59,11 +59,13 @@ const GROUP_ICONS = {
   [G.FINAL]: "Final.png"
 };
 
+const ANTI_AD_URL = RS + "/privacy-protection-tools/anti-AD/master/anti-ad-clash.yaml";
+
 // lite：精简档保留的规则集；ad：受「广告拦截」开关控制
 const RULESETS = [
   { g: G.DIRECT, u: RS + "/cmliu/ACL4SSR/refs/heads/main/Clash/CFnat.list", lite: true },
   { g: G.DIRECT, u: RS + "/ACL4SSR/ACL4SSR/master/Clash/LocalAreaNetwork.list", lite: true },
-  { g: G.BLOCK, u: RS + "/privacy-protection-tools/anti-AD/master/anti-ad-clash.yaml", name: "Anti-AD", behavior: "domain", format: "yaml", ext: "yaml", ad: true, lite: true },
+  { g: G.BLOCK, u: ANTI_AD_URL, name: "Anti-AD", behavior: "domain", format: "yaml", ext: "yaml", ad: true, lite: true },
   { g: G.PURGE, u: RS + "/ACL4SSR/ACL4SSR/master/Clash/BanProgramAD.list", ad: true, lite: true },
   { g: G.PURGE, u: RS + "/cmliu/ACL4SSR/main/Clash/adobe.list", ad: true },
   { g: G.PURGE, u: RS + "/cmliu/ACL4SSR/main/Clash/IDM.list", ad: true },
@@ -118,7 +120,6 @@ const RULE_TYPES = new Set([
 ]);
 
 const yq = (s) => JSON.stringify(String(s));
-const q = (a, n = 6) => a.map((x) => " ".repeat(n) + `- ${yq(x)}`).join("\n");
 const p = (a, n = 6) => a.map((x) => " ".repeat(n) + `- ${yq(x)}`).join("\n");
 
 export function entryName(ip, port) {
@@ -194,7 +195,7 @@ export function buildRules(opts = {}) {
     behavior: domain
     format: yaml
     interval: 86400
-    url: ${mirrorUrl(RULESETS[2].u, source, prefix)}
+    url: ${mirrorUrl(ANTI_AD_URL, source, prefix)}
     path: ./ruleset/Anti-AD.yaml`);
       rules.push(`  - RULE-SET,Anti-AD,${G.BLOCK}`);
     }
@@ -327,8 +328,8 @@ export function masqueNode(name, ip, port, priv, pub, v4, v6, sni, transport = {
     type: masque
     server: ${srv}
     port: ${port}${extra}
-    private-key: ${priv}
-    public-key: ${pub}
+    private-key: ${yq(priv)}
+    public-key: ${yq(pub)}
     ip: ${v4}
     ipv6: ${v6}
     mtu: ${mtu}
@@ -374,7 +375,7 @@ export function buildEntries(warp, sni, transport = {}, warpInner = null) {
   return { entries, proxies, momEntries, sni: useSni };
 }
 
-function buildVgProviderBlock(vg, source, prefix) {
+function buildVgProviderBlock(vg) {
   if (!vg.enabled) return "";
   const params = new URLSearchParams();
   if (vg.countries && vg.countries.length) params.set("countries", vg.countries.join(","));
@@ -383,9 +384,6 @@ function buildVgProviderBlock(vg, source, prefix) {
   if (vg.token) params.set("token", vg.token);
   const base = vg.origin ? `${vg.origin}/api/vpngate` : "/api/vpngate";
   const direct = `${base}?${params.toString()}`;
-  // 规则源镜像不影响 VPNGate；这里只读取 source 防止未使用告警
-  void source;
-  void prefix;
   const url = yq(direct);
   const proxyLine = vg.useWarp ? `\n    proxy: ${yq(G.WARP)}` : "";
   const dialerLine = vg.useWarp ? `\n      dialer-proxy: ${yq(G.WARP)}` : "";
@@ -519,7 +517,7 @@ ${head(ipv6)}
 
 proxies:
 ${[...proxies, ...comboNodes].join("\n")}
-${vgOn ? buildVgProviderBlock({ enabled: true, useWarp: opts.vgUseWarp !== false, residential: opts.vgResidential !== false, limit: opts.vgLimit, countries: opts.vgCountries, token: opts.vgToken, origin: opts.origin }, opts.ruleSource, opts.rulePrefix) : ""}
+${vgOn ? buildVgProviderBlock({ enabled: true, useWarp: opts.vgUseWarp !== false, residential: opts.vgResidential !== false, limit: opts.vgLimit, countries: opts.vgCountries, token: opts.vgToken, origin: opts.origin }) : ""}
 proxy-groups:
 ${groups.join("\n\n")}
 
@@ -547,7 +545,7 @@ ${rules}
 }
 
 /** Shadowrocket 的 masque:// 链接（不支持 dialer-proxy，只给外层 WARP 直连） */
-export function buildShadowrocketLinks(warp, { sni } = {}) {
+export function buildShadowrocketLinks(warp) {
   const encUri = (v) => encodeURIComponent(String(v ?? "")).replace(/%2C/g, ",");
   const lines = [];
   for (const ip of [...V4, ...V6]) {
@@ -565,7 +563,6 @@ export function buildShadowrocketLinks(warp, { sni } = {}) {
         "cc=",
         "flag=CDN"
       ].join("&");
-      void sni;
       lines.push(`masque://${host}:${port}?${params}#${encUri(name)}`);
     }
   }

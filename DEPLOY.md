@@ -111,7 +111,7 @@ npx wrangler deploy
 | `_worker.js` | 构建产物（约 470 KB），唯一需要部署的文件 |
 | `src/*` | 源码：`index.js` 入口、`store.js` 存储、`config.js` 配置生成、`auth.js` 鉴权、`client/` 前端 |
 | `build.mjs` | `npm run build` 打包 |
-| `tests/` | `npm test`（30 项） |
+| `tests/` | `npm test`（31 项） |
 | `tools/` | 本地预览、截图（开发用） |
 | `README.md` / `DEPLOY.md` / `DISCLAIMER.md` / `LICENSE` | 文档与协议 |
 

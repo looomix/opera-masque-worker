@@ -1,5 +1,6 @@
 // Opera 免费 VPN（sec-tunnel）客户端：注册订阅者 → 设备 → 生成设备密码 → discover 各区域落地
 import { md5Hex } from "./md5.js";
+import { fetchWithTimeout } from "./util.js";
 
 const EP = "https://api2.sec-tunnel.com/v4";
 const API_USER = "se0316";
@@ -46,7 +47,7 @@ class Session {
     const url = `${EP}/${path}`;
     const body = new URLSearchParams(params).toString();
     const base = () => ({ ...H2, ...(this.jar ? { Cookie: this.jar } : {}) });
-    let r = await fetch(url, { method: "POST", headers: base(), body });
+    let r = await fetchWithTimeout(url, { method: "POST", headers: base(), body }, 15000);
     if (r.status === 401) {
       const wa = r.headers.get("www-authenticate") || "";
       const g = (k) => (wa.match(new RegExp(`${k}="([^"]*)"`)) || [])[1] || "";
@@ -68,7 +69,7 @@ class Session {
       if (q2) a += `, qop=${q2}, nc=${nc}, cnonce="${cnonce}"`;
       if (opaque) a += `, opaque="${opaque}"`;
       this._absorb(r);
-      r = await fetch(url, { method: "POST", headers: { ...base(), Authorization: a }, body });
+      r = await fetchWithTimeout(url, { method: "POST", headers: { ...base(), Authorization: a }, body }, 15000);
     }
     this._absorb(r);
     if (!r.ok) throw new Error(`${path} HTTP ${r.status}`);

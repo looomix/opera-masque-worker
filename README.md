@@ -62,7 +62,7 @@ src/
   auth.js / diagnose.js / notify.js / ui.js
   client/           前端（app.css / app.js / qr.js / 壁纸）
 build.mjs           打包成单文件
-tests/              测试（30 项）
+tests/              测试（31 项）
 tools/              本地预览、截图脚本（开发用）
 ```
 
@@ -70,7 +70,7 @@ tools/              本地预览、截图脚本（开发用）
 
 ```bash
 npm run build      # 打包 _worker.js
-npm test           # 30 项测试
+npm test           # 31 项测试
 npm run check      # 语法检查
 node tools/preview-server.mjs 4599   # 本地假数据预览 UI
 ```

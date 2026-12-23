@@ -176,7 +176,7 @@ export function normalizePath(p) {
   const clean = String(p || "").trim().replace(/^\/+|\/+$/g, "");
   if (!clean) return null;
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(clean)) return null;
-  const reserved = ["login", "logout", "api", "setup", "favicon.ico"];
+  const reserved = ["login", "logout", "api", "setup", "gate", "favicon.ico"];
   if (reserved.includes(clean.toLowerCase())) return null;
   return clean;
 }

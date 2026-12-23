@@ -1,5 +1,5 @@
 // src/util.js
-var VERSION = "2.2.1";
+var VERSION = "2.2.2";
 var enc = new TextEncoder();
 var b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
 function b64utf8(str) {
@@ -365,9 +365,9 @@ async function fetchVpngateRaw() {
   let lastErr = null;
   for (const url of VPNGATE_API_URLS) {
     try {
-      const resp = await fetch(url, {
+      const resp = await fetchWithTimeout(url, {
         headers: { "User-Agent": "Mozilla/5.0 (compatible; OperaMasque-Worker/2)", Accept: "text/plain,*/*" }
-      });
+      }, 2e4);
       if (!resp.ok) {
         lastErr = new Error(`HTTP ${resp.status} from ${url}`);
         continue;
@@ -536,10 +536,11 @@ var GROUP_ICONS = {
   [G.PURGE]: "Reject.png",
   [G.FINAL]: "Final.png"
 };
+var ANTI_AD_URL = RS + "/privacy-protection-tools/anti-AD/master/anti-ad-clash.yaml";
 var RULESETS = [
   { g: G.DIRECT, u: RS + "/cmliu/ACL4SSR/refs/heads/main/Clash/CFnat.list", lite: true },
   { g: G.DIRECT, u: RS + "/ACL4SSR/ACL4SSR/master/Clash/LocalAreaNetwork.list", lite: true },
-  { g: G.BLOCK, u: RS + "/privacy-protection-tools/anti-AD/master/anti-ad-clash.yaml", name: "Anti-AD", behavior: "domain", format: "yaml", ext: "yaml", ad: true, lite: true },
+  { g: G.BLOCK, u: ANTI_AD_URL, name: "Anti-AD", behavior: "domain", format: "yaml", ext: "yaml", ad: true, lite: true },
   { g: G.PURGE, u: RS + "/ACL4SSR/ACL4SSR/master/Clash/BanProgramAD.list", ad: true, lite: true },
   { g: G.PURGE, u: RS + "/cmliu/ACL4SSR/main/Clash/adobe.list", ad: true },
   { g: G.PURGE, u: RS + "/cmliu/ACL4SSR/main/Clash/IDM.list", ad: true },
@@ -678,7 +679,7 @@ function buildRules(opts = {}) {
     behavior: domain
     format: yaml
     interval: 86400
-    url: ${mirrorUrl(RULESETS[2].u, source, prefix)}
+    url: ${mirrorUrl(ANTI_AD_URL, source, prefix)}
     path: ./ruleset/Anti-AD.yaml`);
       rules.push(`  - RULE-SET,Anti-AD,${G.BLOCK}`);
     }
@@ -810,8 +811,8 @@ function masqueNode(name, ip, port, priv, pub, v4, v6, sni, transport = {}, dial
     type: masque
     server: ${srv}
     port: ${port}${extra}
-    private-key: ${priv}
-    public-key: ${pub}
+    private-key: ${yq(priv)}
+    public-key: ${yq(pub)}
     ip: ${v4}
     ipv6: ${v6}
     mtu: ${mtu}
@@ -854,7 +855,7 @@ function buildEntries(warp, sni, transport = {}, warpInner = null) {
   }
   return { entries, proxies, momEntries, sni: useSni };
 }
-function buildVgProviderBlock(vg, source, prefix) {
+function buildVgProviderBlock(vg) {
   if (!vg.enabled) return "";
   const params = new URLSearchParams();
   if (vg.countries && vg.countries.length) params.set("countries", vg.countries.join(","));
@@ -863,8 +864,6 @@ function buildVgProviderBlock(vg, source, prefix) {
   if (vg.token) params.set("token", vg.token);
   const base = vg.origin ? `${vg.origin}/api/vpngate` : "/api/vpngate";
   const direct = `${base}?${params.toString()}`;
-  void source;
-  void prefix;
   const url = yq(direct);
   const proxyLine = vg.useWarp ? `
     proxy: ${yq(G.WARP)}` : "";
@@ -988,7 +987,7 @@ ${head(ipv6)}
 
 proxies:
 ${[...proxies, ...comboNodes].join("\n")}
-${vgOn ? buildVgProviderBlock({ enabled: true, useWarp: opts.vgUseWarp !== false, residential: opts.vgResidential !== false, limit: opts.vgLimit, countries: opts.vgCountries, token: opts.vgToken, origin: opts.origin }, opts.ruleSource, opts.rulePrefix) : ""}
+${vgOn ? buildVgProviderBlock({ enabled: true, useWarp: opts.vgUseWarp !== false, residential: opts.vgResidential !== false, limit: opts.vgLimit, countries: opts.vgCountries, token: opts.vgToken, origin: opts.origin }) : ""}
 proxy-groups:
 ${groups.join("\n\n")}
 
@@ -1014,7 +1013,7 @@ ${rules}
     }
   };
 }
-function buildShadowrocketLinks(warp, { sni } = {}) {
+function buildShadowrocketLinks(warp) {
   const encUri = (v) => encodeURIComponent(String(v ?? "")).replace(/%2C/g, ",");
   const lines = [];
   for (const ip of [...V4, ...V6]) {
@@ -1030,7 +1029,6 @@ function buildShadowrocketLinks(warp, { sni } = {}) {
         "cc=",
         "flag=CDN"
       ].join("&");
-      void sni;
       lines.push(`masque://${host}:${port}?${params}#${encUri(name)}`);
     }
   }
@@ -1218,7 +1216,7 @@ function normalizePath(p2) {
   const clean = String(p2 || "").trim().replace(/^\/+|\/+$/g, "");
   if (!clean) return null;
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(clean)) return null;
-  const reserved = ["login", "logout", "api", "setup", "favicon.ico"];
+  const reserved = ["login", "logout", "api", "setup", "gate", "favicon.ico"];
   if (reserved.includes(clean.toLowerCase())) return null;
   return clean;
 }
@@ -1261,7 +1259,7 @@ async function registerWarp(deviceName = "cf-worker") {
   const headers = { ...H, Accept: "application/json" };
   let reg;
   try {
-    reg = await fetch(`${API}/reg`, {
+    reg = await fetchWithTimeout(`${API}/reg`, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -1276,7 +1274,7 @@ async function registerWarp(deviceName = "cf-worker") {
         tunnel_type: "wireguard",
         locale: "en-US"
       })
-    });
+    }, 15e3);
   } catch (e) {
     throw new Error(`WARP 注册网络错误: ${e?.message || e}（边缘节点访问 api.cloudflareclient.com 可能超时，请重试）`);
   }
@@ -1301,11 +1299,11 @@ async function registerWarp(deviceName = "cf-worker") {
   const sec1 = pkcs8ToSec1(pkcs8);
   let patch;
   try {
-    patch = await fetch(`${API}/reg/${acc.id}`, {
+    patch = await fetchWithTimeout(`${API}/reg/${acc.id}`, {
       method: "PATCH",
       headers: { ...headers, Authorization: `Bearer ${acc.token}` },
       body: JSON.stringify({ key: spki, key_type: "secp256r1", tunnel_type: "masque", name: deviceName })
-    });
+    }, 15e3);
   } catch (e) {
     throw new Error(`MASQUE enroll 网络错误: ${e?.message || e}`);
   }
@@ -1323,7 +1321,7 @@ async function registerWarp(deviceName = "cf-worker") {
     throw new Error("MASQUE enroll 响应不是合法 JSON");
   }
   const pem = up.config?.peers?.[0]?.public_key || "";
-  const peerPub = pem.includes("-----") ? pem.split("\n").filter((l) => l && !l.startsWith("-----")).join("") : pem;
+  const peerPub = pem.includes("-----") ? pem.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("-----")).join("") : pem.trim();
   if (!peerPub) throw new Error("注册成功但响应缺少 peer public_key");
   return {
     deviceId: acc.id,
@@ -1533,7 +1531,7 @@ var Session = class {
     const url = `${EP}/${path}`;
     const body = new URLSearchParams(params).toString();
     const base = () => ({ ...H2, ...this.jar ? { Cookie: this.jar } : {} });
-    let r = await fetch(url, { method: "POST", headers: base(), body });
+    let r = await fetchWithTimeout(url, { method: "POST", headers: base(), body }, 15e3);
     if (r.status === 401) {
       const wa = r.headers.get("www-authenticate") || "";
       const g = (k) => (wa.match(new RegExp(`${k}="([^"]*)"`)) || [])[1] || "";
@@ -1553,7 +1551,7 @@ var Session = class {
       if (q2) a += `, qop=${q2}, nc=${nc}, cnonce="${cnonce}"`;
       if (opaque) a += `, opaque="${opaque}"`;
       this._absorb(r);
-      r = await fetch(url, { method: "POST", headers: { ...base(), Authorization: a }, body });
+      r = await fetchWithTimeout(url, { method: "POST", headers: { ...base(), Authorization: a }, body }, 15e3);
     }
     this._absorb(r);
     if (!r.ok) throw new Error(`${path} HTTP ${r.status}`);
@@ -1951,6 +1949,9 @@ async function ensureConfig(env, { ctx = null, origin = "" } = {}) {
     return await env.KV.get(K_CFG);
   } catch {
     return yaml || null;
+  } finally {
+    await env.KV.delete(K_LOCK).catch(() => {
+    });
   }
 }
 
@@ -2812,6 +2813,10 @@ var CLIENT_JS = `// 轻量二维码编码器（Byte 模式 / ECC M / 版本 1-20
   async function api(path, opts) {
     var r = await fetch(path, opts || {});
     var j = await r.json().catch(function () { return { ok: false, error: "HTTP " + r.status }; });
+    if (r.status === 401 && path !== "/login" && path !== "/gate" && path !== "/api/setup") {
+      location.href = "/";
+      throw new Error("登录已失效，请重新登录");
+    }
     if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status));
     return j;
   }
@@ -3016,7 +3021,7 @@ var CLIENT_JS = `// 轻量二维码编码器（Byte 模式 / ECC M / 版本 1-20
       '<button class="btn primary" data-a="copy" data-v="' + f + '">' + I.copy + '复制</button>' +
       '<button class="btn" data-a="dl" data-v="' + f + '">' + I.download + '下载</button>' +
       '<button class="btn" data-a="qr">' + I.qr + '二维码</button></div>' +
-      '<div class="seg hide-m" style="margin-top:12px;display:none" id="fmtMobile">' + Object.keys(FORMATS).map(function (k) {
+      '<div class="seg" style="margin-top:12px;display:none" id="fmtMobile">' + Object.keys(FORMATS).map(function (k) {
         return '<button type="button" data-a="fmt" data-v="' + k + '" class="' + (k === f ? "on" : "") + '">' + esc(FORMATS[k].t) + "</button>";
       }).join("") + "</div>" +
       (S.ui.qr && link ? '<div class="qr">' + QR.svg(link, { border: 4 }) + '<div class="hint">使用客户端扫码导入 · 本地生成，不经过第三方</div></div>' : "") +
@@ -3201,9 +3206,6 @@ var CLIENT_JS = `// 轻量二维码编码器（Byte 模式 / ECC M / 版本 1-20
     var html = p === "sub" ? renderSub() : p === "routing" ? renderRouting() : p === "settings" ? renderSettings() : p === "logs" ? renderLogs() : renderOverview();
     v.innerHTML = html;
     $$(".nav a").forEach(function (a) { a.classList.toggle("on", a.getAttribute("data-p") === p); });
-    if (p === "routing") {
-      // 分段控件由 data-a=seg 写入 hidden input
-    }
     // 移动端格式切换显示
     var fm = $("#fmtMobile");
     if (fm) fm.style.display = window.matchMedia("(max-width:860px)").matches ? "" : "none";
@@ -3307,7 +3309,7 @@ var CLIENT_JS = `// 轻量二维码编码器（Byte 模式 / ECC M / 版本 1-20
       if (name === "mode") {
         post("/api/settings/general", { mode: v }).then(function (j) {
           return reload().then(function () { render(); toast(j.warning ? ("已切换模式，但重建提示：" + j.warning) : "已切换为" + (v === "mom" ? " MoM 全家桶" : "基础 MASQUE"), j.warning ? "" : "ok"); });
-        }).catch(function (e) { toast(e.message, "err"); });
+        }).catch(function (e) { render(); toast(e.message, "err"); });
       }
     },
     async toggleNever(el) {
@@ -3465,14 +3467,20 @@ var CLIENT_JS = `// 轻量二维码编码器（Byte 模式 / ECC M / 版本 1-20
     if (!el) return;
     var name = el.getAttribute("data-a");
     if (name === "toggleNever") return;
-    if (A[name]) { e.preventDefault(); A[name](el, e); }
+    if (A[name]) {
+      e.preventDefault();
+      Promise.resolve(A[name](el, e)).catch(function (err) { toast((err && err.message) || "操作失败", "err"); });
+    }
   });
   document.addEventListener("change", function (e) {
     var el = e.target;
-    if (el && el.getAttribute && el.getAttribute("data-a") === "toggleNever") A.toggleNever(el);
-    if (el && el.classList && el.classList.contains("chip")) {
-      var cb = el.querySelector("input");
-      if (cb) el.classList.toggle("on", cb.checked);
+    if (el && el.getAttribute && el.getAttribute("data-a") === "toggleNever") {
+      A.toggleNever(el).catch(function (err) { toast((err && err.message) || "操作失败", "err"); });
+    }
+    var chip = el && el.closest ? el.closest(".chip") : null;
+    if (chip) {
+      var cb = chip.querySelector("input");
+      if (cb) chip.classList.toggle("on", cb.checked);
     }
   });
   document.addEventListener("submit", function (e) {
@@ -3480,7 +3488,7 @@ var CLIENT_JS = `// 轻量二维码编码器（Byte 模式 / ECC M / 版本 1-20
     if (!f) return;
     e.preventDefault();
     var h = FORMS[f.getAttribute("data-form")];
-    if (h) h(readForm(f), f);
+    if (h) Promise.resolve(h(readForm(f), f)).catch(function (err) { toast((err && err.message) || "操作失败", "err"); });
   });
   window.addEventListener("hashchange", function () { S.ui.qr = false; render(); });
 
@@ -3605,7 +3613,7 @@ async function handleSubscription(req, env, ctx, url, settings) {
   if (target === "shadowrocket" || target === "sr") {
     const warp = await env.KV.get(K_WARP, "json");
     if (!warp || !warp.privateKey) return notFound();
-    const text = buildShadowrocketLinks(warp, { sni: resolveSni(settings) });
+    const text = buildShadowrocketLinks(warp);
     return new Response(text, {
       status: 200,
       headers: {

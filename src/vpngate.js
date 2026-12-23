@@ -1,5 +1,7 @@
 // VPNGate 家宽 OpenVPN 节点源：抓取 CSV → 解析 → 输出 Clash proxy-provider YAML
 // 访问受保护：必须在 URL 中带 settings.vgToken；响应缓存 5 分钟，避免每次请求都打 VPNGate
+import { fetchWithTimeout } from "./util.js";
+
 const VPNGATE_API_URLS = [
   "https://www.vpngate.net/api/iphone/",
   "https://cdn.jsdelivr.net/gh/GeorgeXie2333/vpngate-list-mirror@latest/data/vpngate.csv"
@@ -134,9 +136,9 @@ export async function fetchVpngateRaw() {
   let lastErr = null;
   for (const url of VPNGATE_API_URLS) {
     try {
-      const resp = await fetch(url, {
+      const resp = await fetchWithTimeout(url, {
         headers: { "User-Agent": "Mozilla/5.0 (compatible; OperaMasque-Worker/2)", Accept: "text/plain,*/*" }
-      });
+      }, 20000);
       if (!resp.ok) {
         lastErr = new Error(`HTTP ${resp.status} from ${url}`);
         continue;

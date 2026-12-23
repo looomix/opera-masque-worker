@@ -207,3 +207,15 @@ test("按需生成：已有订阅直接复用，不因过期自动重建", async
   const yaml = await ensureConfig({ KV: kv }, {});
   assert.ok(yaml === "cached-yaml" || (yaml && yaml.value === "cached-yaml"));
 });
+
+test("审查修复回归：gate 为保留路径 / MASQUE 密钥加引号", async () => {
+  const { normalizePath } = await import("../src/auth.js");
+  const { buildConfig, G } = await import("../src/config.js");
+  const { SAMPLE_WARP, SAMPLE_OPERA } = await import("./helpers.mjs");
+  assert.equal(normalizePath("gate"), null);
+  assert.equal(normalizePath("Gate"), null);
+  const { yaml } = buildConfig({ warp: SAMPLE_WARP, opera: SAMPLE_OPERA, sni: "www.microsoft.com", transport: {}, opts: { mode: "warp", vgEnabled: false } });
+  assert.ok(yaml.includes('private-key: "cHJpdmF0ZS1rZXktc2VjMQ=="'));
+  assert.ok(yaml.includes('public-key: "cGVlci1wdWJsaWMta2V5"'));
+  assert.ok(yaml.includes(G.WARP));
+});

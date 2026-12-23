@@ -1,5 +1,5 @@
 // Cloudflare WARP（MASQUE）设备注册：注册临时账号 → 生成 P-256 密钥 → enroll 为 masque
-import { b64, randB64, randHex } from "./util.js";
+import { b64, fetchWithTimeout, randB64, randHex } from "./util.js";
 
 const API = "https://api.cloudflareclient.com/v0a4471";
 const H = {
@@ -16,7 +16,7 @@ export async function registerWarp(deviceName = "cf-worker") {
   const headers = { ...H, Accept: "application/json" };
   let reg;
   try {
-    reg = await fetch(`${API}/reg`, {
+    reg = await fetchWithTimeout(`${API}/reg`, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -31,7 +31,7 @@ export async function registerWarp(deviceName = "cf-worker") {
         tunnel_type: "wireguard",
         locale: "en-US"
       })
-    });
+    }, 15000);
   } catch (e) {
     throw new Error(`WARP 注册网络错误: ${e?.message || e}（边缘节点访问 api.cloudflareclient.com 可能超时，请重试）`);
   }
@@ -60,11 +60,11 @@ export async function registerWarp(deviceName = "cf-worker") {
 
   let patch;
   try {
-    patch = await fetch(`${API}/reg/${acc.id}`, {
+    patch = await fetchWithTimeout(`${API}/reg/${acc.id}`, {
       method: "PATCH",
       headers: { ...headers, Authorization: `Bearer ${acc.token}` },
       body: JSON.stringify({ key: spki, key_type: "secp256r1", tunnel_type: "masque", name: deviceName })
-    });
+    }, 15000);
   } catch (e) {
     throw new Error(`MASQUE enroll 网络错误: ${e?.message || e}`);
   }
@@ -82,7 +82,9 @@ export async function registerWarp(deviceName = "cf-worker") {
     throw new Error("MASQUE enroll 响应不是合法 JSON");
   }
   const pem = up.config?.peers?.[0]?.public_key || "";
-  const peerPub = pem.includes("-----") ? pem.split("\n").filter((l) => l && !l.startsWith("-----")).join("") : pem;
+  const peerPub = pem.includes("-----")
+    ? pem.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("-----")).join("")
+    : pem.trim();
   if (!peerPub) throw new Error("注册成功但响应缺少 peer public_key");
 
   return {
