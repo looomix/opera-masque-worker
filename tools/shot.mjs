@@ -56,6 +56,8 @@ await page.goto(base + "/login", { waitUntil: "networkidle" });
 await page.screenshot({ path: path.join(outDir, "09-login.png") });
 await page.goto(base + "/setup", { waitUntil: "networkidle" });
 await page.screenshot({ path: path.join(outDir, "10-setup.png") });
+await page.goto(base + "/gate", { waitUntil: "networkidle" });
+await page.screenshot({ path: path.join(outDir, "11-gate.png") });
 await browser.close();
 
 console.log("shots:", outDir);

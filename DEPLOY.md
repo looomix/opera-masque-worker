@@ -130,7 +130,10 @@
 
 1. Worker → **设置 → 变量和密钥 / Variables and Secrets** → **添加**。
 2. 变量名 `UPDATE_REPO`，类型选「文本 / Plaintext」，值填你的 `用户名/仓库名`（例如 `looomix/opera-masque-worker`）。
-3. 保存并部署。作用：面板「设置 → 关于 → 检查更新」能去 GitHub 比对新版本；不填也能正常用。
+3. **（推荐）再加一个访问密码**：再点一次「添加」→ 变量名 `ACCESS_PASSWORD`，类型选「密钥 / Secret」（或 Plaintext 也行），值填你自定的访问密码（建议 10 位以上，别和管理密码一样）。
+   - 加上后，任何人打开你的面板域名都会先看到「访问验证」页，输对密码才能继续；订阅链接会自动带上 `&pw=访问密码`。**不加也能用**（此时面板只由初始化时的管理密码保护）。
+   - 路线 A（Pages）同样在 Pages 项目 → **设置 → 变量和密钥** 里添加这两个变量，改完要重新部署一次才生效。
+4. 保存并部署。作用：`UPDATE_REPO` 让面板「设置 → 关于 → 检查更新」能去 GitHub 比对新版本；不填也能正常用。
 
 ### 第 5 步：打开面板
 
@@ -144,22 +147,24 @@
 
 1. 安装 **Node.js 22 LTS**（<https://nodejs.org> 下载安装包，一路下一步）。装完后打开终端（PowerShell / CMD）输入 `node -v` 能看到版本号即可。
 2. 进入本项目文件夹（解压后的工程根目录，里面能看到 `package.json`、`wrangler.toml`）：
-   ```bash
+   ``bash
    npm install
    npx wrangler login          # 弹出浏览器，点 Allow 授权
    npx wrangler kv namespace create KV
-   ```
+   ``
    最后一条命令会输出一段包含 `id = "xxxxxxxx"` 的文字，**复制那个 id**。
 3. 用记事本打开 `wrangler.toml`，把 `id = "<your-kv-namespace-id>"` 双引号里的内容换成刚复制的 id，保存。
-4. （可选）要开「检查更新」，在 `wrangler.toml` 末尾加两行：
-   ```toml
+4. （可选）要开「检查更新」和「访问密码」，在 `wrangler.toml` 末尾加：
+   ``toml
    [vars]
    UPDATE_REPO = "looomix/opera-masque-worker"
-   ```
+   ACCESS_PASSWORD = "换成一个你自己的访问密码"
+   ``
+   不需要访问密码就删掉 `ACCESS_PASSWORD` 那一行；不想在文件里写明文密码，可以改用 `npx wrangler secret put ACCESS_PASSWORD`（按提示输入值）。
 5. 部署：
-   ```bash
+   ``bash
    npx wrangler deploy
-   ```
+   ``
    输出里会出现 `https://opera-masque.<你的子域>.workers.dev`，打开它 → [第 7 节](#7-第一次打开面板初始化--生成订阅)。
 6. 以后升级：把新代码覆盖到本地（或 `git pull`），再 `npm install`（如有依赖变化）→ `npx wrangler deploy`。
 
@@ -169,9 +174,12 @@
 
 ### 7.1 设置管理密码
 
+> 如果你在第 4 步加了 `ACCESS_PASSWORD`，第一次打开会先看到 **「访问验证」** 页：输入访问密码 → 点「进入」，本设备 30 天内不用再输（想换设备或退出，清浏览器 Cookie 即可）。验证通过后才进入下面的初始化流程。
+
 1. 第一次打开会显示 **「初始化管理面板」**。
 2. 输入密码（**至少 8 位**，两次一致）→ 点 **完成初始化**。成功后自动登录。
 3. **这个密码无法通过网页找回**，请记在密码管理器里。登录态保持 30 天。
+4. 两层密码别搞混：`ACCESS_PASSWORD`（环境变量，管「谁能看到这个站」）与管理密码（存在 KV 里，管「谁能进后台改设置」）。
 
 ### 7.2 两步向导（概览页）
 
@@ -191,6 +199,7 @@
 - 顶部是订阅链接，右边三个按钮：**复制 / 下载 / 二维码**（二维码是浏览器本地画的，不经过任何第三方）。
 - 右上角切换格式：**Clash YAML / Shadowrocket / usque JSON**，复制对应格式的链接即可。
 - 链接长这样：`https://你的域名/sub?token=0.xxxxxxxx`。**这就是你的订阅凭据，别公开。**
+- 如果开启了 `ACCESS_PASSWORD`，链接会自动变成 `...?token=0.xxxxxxxx&pw=访问密码`，**整条链接原样复制**给客户端即可；手动拼链接漏掉 `&pw=` 会返回 404。
 
 ---
 
@@ -282,6 +291,7 @@
 | 名称 | 位置 | 必填 | 值 / 说明 |
 | --- | --- | --- | --- |
 | `KV`（KV 绑定） | Pages/Worker → 设置 → 绑定 → KV 命名空间 | **必须** | 变量名必须叫 `KV`（大写）；值选你创建的 KV 命名空间。名字不对会显示「缺少 KV 绑定」。 |
+| `ACCESS_PASSWORD`（环境变量） | Worker/Pages → 设置 → 变量和密钥（或 `wrangler.toml` 的 `[vars]`） | 可选（推荐） | 全站访问密码。设置后：面板所有页面先过「访问验证」（Cookie `om_gate` 30 天），除 `/api/vpngate` 外所有 `/api/*` 未验证返回 401，订阅链接必须带 `&pw=访问密码`。不设置则只由管理密码 + 订阅 Token 保护。 |
 | `UPDATE_REPO`（环境变量） | Worker/Pages → 设置 → 变量和密钥（或 `wrangler.toml` 的 `[vars]`） | 可选 | 格式 `用户名/仓库名`，例如 `looomix/opera-masque-worker`。不填则「检查更新」只提示未配置。 |
 | Cron 定时器 | Worker → 设置 → 触发器 → Cron（或 `wrangler.toml` 的 `[triggers]`） | 可选 | 默认 `0 */4 * * *`（每 4 小时）。Pages 不支持 Cron，靠订阅请求触发懒重建。 |
 
@@ -367,6 +377,8 @@
 | `/sub?token=...` | 默认 Clash YAML 订阅（路径由 `subPath` 决定） |
 | `...&target=shadowrocket` | Shadowrocket 链接列表（也可写 `sr`） |
 | `...&target=usque` | usque JSON |
+| `...&pw=访问密码` | 开启 `ACCESS_PASSWORD` 后必须带上；也可用请求头 `x-access-password: 访问密码`，或先通过门禁拿到 `om_gate` Cookie |
+| `/gate` | 访问密码验证页（POST `{"password":"..."}` 成功后写入 `om_gate` Cookie，8 次/15 分钟限速） |
 | `token=0.xxx` | 主令牌（随密码生成） |
 | `token=t<id>.<exp>.<sig>` | 附加 Token |
 | `/api/vpngate?token=...` | 订阅内 VPNGate provider 使用的内部接口（鉴权用 `vgToken`，不是你的主令牌） |
@@ -382,7 +394,7 @@
 
 | 路径 | 作用 | 部署需要吗 |
 | --- | --- | --- |
-| `_worker.js` | **构建产物**：把所有源码 + 界面样式 + 前端脚本打包成的一个单文件，Cloudflare 实际运行的就是它（约 177 KB） | ✅ **唯一必须** |
+| `_worker.js` | **构建产物**：把所有源码 + 界面样式 + 前端脚本打包成的一个单文件，Cloudflare 实际运行的就是它（约 470 KB） | ✅ **唯一必须** |
 | `README.md` | 项目简介、特性、快速开始、FAQ、致谢 | 否（给 GitHub 展示） |
 | `DEPLOY.md` | 本文件：保姆级部署教程 | 否 |
 | `DISCLAIMER.md` | 中英双语免责声明（含非商用、架构边界条款） | 否 |
@@ -393,7 +405,7 @@
 | `package-lock.json` | 依赖版本锁定文件 | 否 |
 | `wrangler.toml` | wrangler 部署配置（名称、KV 绑定、Cron 定时） | 仅路线 C |
 | `.gitignore` | git 忽略规则（node_modules、.wrangler 等） | 否 |
-| `.github/workflows/ci.yml` | GitHub Actions：自动构建、校验产物一致、语法检查、跑 28 项测试 | 否 |
+| `.github/workflows/ci.yml` | GitHub Actions：自动构建、校验产物一致、语法检查、跑 29 项测试 | 否 |
 | `src/index.js` | Worker 入口：路由分发、登录态与 CSRF 校验、安全头、订阅响应、所有 `/api/*`、Cron 入口 `scheduled` | 否（已打进 `_worker.js`） |
 | `src/store.js` | KV 读写、默认设置、重建（rebuild/ensureConfig）、过期判断、审计日志 | 否 |
 | `src/config.js` | 核心：生成 mihomo YAML（节点组合、策略组、规则集三档、VPNGate provider、响应统计） | 否 |
@@ -408,8 +420,9 @@
 | `src/md5.js` | 纯 JS MD5 实现（Opera 接口的 Digest 认证需要） | 否 |
 | `src/util.js` | 版本号、通用响应/编码/转义工具 | 否 |
 | `src/ui.js` | 服务端 HTML 外壳（登录/初始化/缺 KV/主界面）与占位符 `/*__APP_CSS__*/` `/*__APP_JS__*/` | 否 |
-| `src/client/app.css` | 管理面板样式（浅色/深色主题、响应式） | 否 |
+| `src/client/app.css` | 管理面板样式：Aurora Glass 毛玻璃主题、浅色/深色两套壁纸占位、响应式（含移动端底部胶囊导航） | 否 |
 | `src/client/app.js` | 管理面板全部前端逻辑（5 个页面渲染、表单、交互、调 API，零依赖） | 否 |
+| `src/client/wall-light.jpg` / `wall-dark.jpg` | 浅色 / 深色壁纸原图，构建时由 build.mjs 内联进 `_worker.js`（以 data URI 写入 CSS） | 否 |
 | `src/client/qr.js` | 纯前端二维码编码器（Byte 模式，ECC-M，v1–v20），本地画二维码 | 否 |
 | `tests/helpers.mjs` | 测试工具：内存 KV、假 fetch 路由、请求构造 | 否 |
 | `tests/unit.test.mjs` | 单元测试：SNI、镜像、规则档位、配置结构、Shadowrocket/usque、VPNGate、设置归一化 | 否 |
@@ -433,10 +446,10 @@
 2. **开启 ECH**：Cloudflare 控制台 → 网站 → 点进这个域名 → SSL/TLS → 边缘证书 → 找到 **Encrypted Client Hello (ECH)** → 打开。
 3. **等待下发**：几分钟内 Cloudflare 会在该域名的 DNS 自动发布含 `ech=` 的 HTTPS 记录。
 4. **验证**：打开 `https://panel.example.com` → 设置 → 运行诊断 →「面板域名 ECH」一项应当命中。或者终端自查：
-   ```bash
+   ``bash
    curl -s 'https://cloudflare-dns.com/dns-query?name=panel.example.com&type=HTTPS' \
      -H 'accept: application/dns-json'
-   ```
+   ``
    Answer 里出现 `ech=` 即已发布。
 5. **客户端侧**：访问面板的浏览器/系统需要启用 ECH 并使用支持 ECH 的 DoH（如 Cloudflare 1.1.1.1）才会用上。
 
@@ -486,6 +499,8 @@
 | VPNGate 家宽分组没节点 | MoM 模式没开/每个国家没筛出住宅节点 | 路由页确认「启用 VPNGate 家宽分组」；等 5 分钟缓存过期或减少国家 |
 | 想用手机扫码但扫不出来 | 屏幕分辨率/缩放问题 | 点「下载」把二维码图片存下来再扫；或直接复制链接发到手机 |
 | 诊断里 ECH 显示未查询到 | 用的是 `*.workers.dev` 或自定义域没开 ECH | 正常；要开见第 12 节 |
+| 加了 `ACCESS_PASSWORD` 后订阅 404 | 订阅链接没带 `&pw=访问密码` | 回面板「订阅」页重新复制整条链接（会自动带 `pw`），或给客户端加请求头 `x-access-password` |
+| 访问验证一直提示密码错误 | 输成了管理密码，或环境变量刚改没重新部署 | 输 `ACCESS_PASSWORD` 的值；改完变量后必须重新部署一次 |
 | 「检查更新」提示未配置更新源 | 没设 `UPDATE_REPO` | 设置环境变量 `UPDATE_REPO=用户名/仓库名` 后重新部署 |
 
 ---
@@ -504,6 +519,10 @@
 1. 打开 Cloudflare 控制台 → **存储和数据库 → KV → 点进你的命名空间 → KV 对 / 键值对**。
 2. 找到键名 `auth:cred`（以及 `auth:claim`、`auth:tokens`），删除。
 3. 刷新面板域名 → 会回到「初始化管理面板」，重新设置密码即可。WARP 设备、订阅配置、设置都还在。
+
+**想关闭访问密码**
+
+`ACCESS_PASSWORD` 是环境变量、不在 KV 里：到 Cloudflare 控制台删掉这个变量（或 `wrangler.toml` 删掉对应行后重新部署）即可。删掉后之前带 `pw` 的订阅链接依旧可用（多余的 `pw` 参数会被忽略），浏览器里的 `om_gate` Cookie 也自动失效。
 
 **想彻底重来**
 

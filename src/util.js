@@ -1,4 +1,4 @@
-export const VERSION = "2.0.0";
+export const VERSION = "2.1.0";
 export const BUILD_TAG = "opera-masque-worker/2";
 
 export const enc = new TextEncoder();

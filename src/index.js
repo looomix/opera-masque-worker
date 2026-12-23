@@ -5,7 +5,8 @@ import { buildShadowrocketLinks, buildUsqueConfig, VG_COUNTRY_KEYS } from "./con
 import { VPNGATE_COUNTRY_META, handleVpngateRequest } from "./vpngate.js";
 import {
   makeCred, checkPassword, signToken, verifyToken, verifyAnyToken, listTokens, createToken, revokeToken,
-  touchToken, readCookie, loginAllowed, registerLoginFailure, clearLoginFailures, normalizePath, validatePassword
+  touchToken, readCookie, loginAllowed, registerLoginFailure, clearLoginFailures, normalizePath, validatePassword,
+  accessPassword, accessGateKey, checkAccess, gateCookieHeader
 } from "./auth.js";
 import {
   K_CRED, K_WARP, K_WARP_INNER, K_WARP_CD, K_CFG, K_STATE, K_ERR, K_LOCK, K_LANDINGS, K_LOGS, K_TOKENS, K_CLAIM,
@@ -137,7 +138,9 @@ async function buildOverview(env, { url, cred, settings }) {
     env.KV.get(K_ERR, "json")
   ]);
   const defaultToken = await signToken(cred, settings.tokenNeverExpire);
-  const base = `${url.origin}/${settings.subPath}?token=${encodeURIComponent(defaultToken)}`;
+  const accessPw = accessPassword(env);
+  const pwq = accessPw ? `&pw=${encodeURIComponent(accessPw)}` : "";
+  const base = `${url.origin}/${settings.subPath}?token=${encodeURIComponent(defaultToken)}${pwq}`;
   const safeWarp = (w) => (w && w.privateKey ? { deviceId: w.deviceId, ipv4: w.ipv4, ipv6: w.ipv6, registeredAt: w.registeredAt, hasKey: true } : null);
   return {
     mode: "app",
@@ -416,7 +419,8 @@ async function handleApi(req, env, ctx, url, path, method, { cred, settings, ip 
     const days = clampInt(body.days, 0, 3650, 0);
     const created = await createToken(env, cred, { name: body.name, days });
     await addLog(env, "token", `创建附加 Token：${created.record.name}${days ? `（${days} 天）` : "（永久）"}`);
-    const link = `${origin}/${settings.subPath}?token=${encodeURIComponent(created.token)}`;
+    const accessPw = accessPassword(env);
+    const link = `${origin}/${settings.subPath}?token=${encodeURIComponent(created.token)}${accessPw ? `&pw=${encodeURIComponent(accessPw)}` : ""}`;
     return json({ ok: true, record: created.record, link });
   }
   if (path === "/api/tokens/revoke") {
@@ -476,6 +480,36 @@ export default {
     const ip = req.headers.get("cf-connecting-ip") || "0.0.0.0";
     try {
       if (!env || !env.KV) return htmlRes(renderShell({ mode: "nokv" }), 500);
+
+      // 访问密码门禁（可选环境变量 ACCESS_PASSWORD）：/api/vpngate 有独立内部 Token，不参与门禁
+      if (path !== "/api/vpngate") {
+        const gate = await checkAccess(req, env, url);
+        if (gate.required) {
+          if (path === "/gate" && method === "POST") {
+            const allowed = await loginAllowed(env, ip);
+            if (!allowed.ok) return json({ ok: false, error: `尝试次数过多，请 ${allowed.retry} 秒后再试` }, 429);
+            const body = await readJson(req);
+            if (!safeEqual(String(body.password || ""), accessPassword(env))) {
+              const n = await registerLoginFailure(env, ip);
+              await addLog(env, "gate", `访问密码错误（第 ${n} 次）`, "warn");
+              return json({ ok: false, error: "访问密码错误" }, 401);
+            }
+            await clearLoginFailures(env, ip);
+            return json({ ok: true }, 200, { "set-cookie": gateCookieHeader(await accessGateKey(env)) });
+          }
+          if (!gate.ok) {
+            if (path === "/api" || path.startsWith("/api/")) return json({ ok: false, error: "需要访问密码" }, 401);
+            if (method === "GET" && (path === "/" || path === "/login" || path === "/setup" || path === "/gate")) {
+              return htmlRes(renderShell({ mode: "gate" }));
+            }
+            return notFound();
+          }
+          if (path === "/gate" && method === "GET") {
+            return new Response(null, { status: 302, headers: { location: "/", ...SEC_HEADERS } });
+          }
+        }
+      }
+
       const settings = await getSettings(env);
 
       // VPNGate 节点源：内部 Token 鉴权 + 5 分钟缓存

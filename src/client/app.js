@@ -30,7 +30,12 @@
     plus: svg('<path d="M12 5v14M5 12h14"/>'),
     trash: svg('<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>'),
     check: svg('<path d="M20 6 9 17l-5-5"/>'),
-    alert: svg('<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>')
+    alert: svg('<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>'),
+    nodes: svg('<circle cx="12" cy="5" r="2.4"/><circle cx="5" cy="19" r="2.4"/><circle cx="19" cy="19" r="2.4"/><path d="M12 7.4 6.4 16.8M12 7.4l5.6 9.4M7.4 19h9.2"/>'),
+    layers: svg('<path d="m12 2 10 6-10 6L2 8l10-6z"/><path d="m2 14 10 6 10-6"/>'),
+    clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+    gauge: svg('<path d="M12 14 17 8"/><path d="M3.5 18a9.5 9.5 0 1 1 17 0"/>'),
+    lock: svg('<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>')
   };
 
   // ---------- 基础工具 ----------
@@ -128,11 +133,13 @@
       var pw = f.password.value;
       var pw2 = f.password2 ? f.password2.value : null;
       if (mode === "setup" && pw !== pw2) { msg.textContent = "两次输入的密码不一致"; return; }
-      if (!pw || pw.length < 8) { msg.textContent = "密码至少 8 位"; return; }
+      if (!pw) { msg.textContent = mode === "gate" ? "请输入访问密码" : "请输入密码"; return; }
+      if (mode !== "gate" && pw.length < 8) { msg.textContent = "密码至少 8 位"; return; }
       var btn = f.querySelector("button[type=submit]");
       btn.disabled = true;
       try {
         if (mode === "setup") await post("/api/setup", { password: pw });
+        else if (mode === "gate") await post("/gate", { password: pw });
         else await post("/login", { password: pw });
         location.href = "/";
       } catch (err) {
@@ -230,27 +237,30 @@
     var modeName = stt.mode === "mom" ? "MoM 全家桶" : "基础 MASQUE";
     var modeSub = stt.mode === "mom" ? ("VPNGate " + (st && st.stats.vgEnabled ? "开" : "关") + " · 规则 " + (RULESET_LABEL[stt.rulesetMode] || stt.rulesetMode)) : ("仅外层 MASQUE · 规则 " + (RULESET_LABEL[stt.rulesetMode] || stt.rulesetMode));
     html += '<div class="grid stats">' +
-      '<div class="stat"><div class="k">订阅节点</div><div class="v">' + (st ? combos : "—") + '</div><div class="s">' + (st ? st.stats.entries + " 接入点 × " + st.stats.landings + " 落地" : "尚未生成") + "</div></div>" +
-      '<div class="stat"><div class="k">MasqueOverMasque</div><div class="v">' + (stt.mode === "mom" ? (st ? momN : "—") : "关闭") + '</div><div class="s">' + (stt.mode === "mom" ? (d.warpInner ? "内层已注册" : "未注册内层") : "基础模式") + "</div></div>" +
-      '<div class="stat"><div class="k">距下次重建</div><div class="v">' + (st ? until(st.expiresAt) : "—") + '</div><div class="s">' + (st ? "上次更新 " + rel(st.updatedAt) : "尚未生成") + "</div></div>" +
-      '<div class="stat"><div class="k">运行模式</div><div class="v" style="font-size:20px;margin-top:9px">' + esc(modeName) + '</div><div class="s">' + esc(modeSub) + "</div></div>" +
+      '<div class="stat"><div class="k"><span class="stat-ico">' + I.nodes + '</span>订阅节点</div><div class="v">' + (st ? combos : "—") + '</div><div class="s">' + (st ? st.stats.entries + " 接入点 × " + st.stats.landings + " 落地" : "尚未生成") + "</div></div>" +
+      '<div class="stat"><div class="k"><span class="stat-ico">' + I.layers + '</span>MasqueOverMasque</div><div class="v">' + (stt.mode === "mom" ? (st ? momN : "—") : "关闭") + '</div><div class="s">' + (stt.mode === "mom" ? (d.warpInner ? "内层已注册" : "未注册内层") : "基础模式") + "</div></div>" +
+      '<div class="stat"><div class="k"><span class="stat-ico">' + I.clock + '</span>距下次重建</div><div class="v">' + (st ? until(st.expiresAt) : "—") + '</div><div class="s">' + (st ? "上次更新 " + rel(st.updatedAt) : "尚未生成") + "</div></div>" +
+      '<div class="stat"><div class="k"><span class="stat-ico">' + I.gauge + '</span>运行模式</div><div class="v" style="font-size:20px;margin-top:9px">' + esc(modeName) + '</div><div class="s">' + esc(modeSub) + "</div></div>" +
       "</div>";
 
     if (d.warp && d.links) {
-      html += '<div class="card"><div class="card-h"><div><div class="card-t">订阅链接</div><div class="card-d">导入 mihomo Alpha（需支持 masque 与 dialer-proxy）。完整格式与二维码在「订阅」页。</div></div></div>' +
+      html += '<div class="card link-card"><div class="card-h"><div><div class="card-t">订阅链接</div><div class="card-d">导入 mihomo Alpha（需支持 masque 与 dialer-proxy）。完整格式与二维码在「订阅」页。</div></div><button class="btn sm" data-a="qr">' + I.qr + '二维码</button></div>' +
         '<div class="linkbox"><input class="input" id="subLink" readonly value="' + esc(d.links.clash) + '">' +
         '<button class="btn primary" data-a="copy" data-v="clash">' + I.copy + '复制</button>' +
-        '<button class="btn" data-a="dl" data-v="clash">' + I.download + '下载</button></div></div>';
+        '<button class="btn" data-a="dl" data-v="clash">' + I.download + '下载</button></div>' +
+        (S.ui.qr ? '<div class="qr">' + QR.svg(d.links.clash, { border: 4 }) + '<div class="hint">使用客户端扫码导入 · 本地生成，不经过第三方</div></div>' : "") +
+        "</div>";
     }
 
-    html += '<div class="card"><div class="card-h"><div><div class="card-t">快捷操作</div><div class="card-d">凭据刷新与设备注册都会消耗 Cloudflare 侧额度，按需操作即可。</div></div></div>' +
+    html += '<div class="cols"><div>' +
+      '<div class="card"><div class="card-h"><div><div class="card-t">快捷操作</div><div class="card-d">凭据刷新与设备注册都会消耗 Cloudflare 侧额度，按需操作即可。</div></div></div>' +
       '<div class="row"><div><div class="row-t">刷新 Opera 凭据并重建订阅</div><div class="row-d">重新注册 Opera 临时账号、抓取亚洲 / 欧洲 / 美洲落地并生成配置。约 3–6 秒。</div></div><div class="row-r"><button class="btn sm" data-a="refresh">' + I.refresh + '刷新</button></div></div>' +
       '<div class="row"><div><div class="row-t">' + (d.warp ? "更换外层 WARP 设备" : "注册外层 WARP 设备") + '</div><div class="row-d">重新调用 Cloudflare 客户端接口注册 MASQUE 设备，会有 35 秒冷却；推送过多可能触发 1015 限流。</div></div><div class="row-r"><button class="btn sm" data-a="register">' + (d.warp ? "更换" : "注册") + "</button></div></div>" +
       (stt.mode === "mom" ? '<div class="row"><div><div class="row-t">' + (d.warpInner ? "更换内层 WARP 设备" : "注册内层 WARP 设备") + '</div><div class="row-d">MasqueOverMasque 的第二层隧道：本机 → WARP 直连 → 内层 MASQUE → 目标。未注册时自动跳过 MoM 节点。</div></div><div class="row-r"><button class="btn sm" data-a="registerInner">' + (d.warpInner ? "更换内层" : "注册内层") + "</button></div></div>" : "") +
       '<div class="row"><div><div class="row-t">重注册外层 WARP（危险）</div><div class="row-d">清空当前外层设备并重新注册，旧节点立即失效。仅在外层节点全部不可用时使用。</div></div><div class="row-r"><button class="btn sm danger" data-a="resetWarp">重注册</button></div></div>' +
-      "</div>";
+      "</div></div>";
 
-    html += '<div class="card"><div class="card-h"><div><div class="card-t">最近记录</div></div><a class="btn ghost sm" href="#/logs">全部</a></div>' + logList((d.logs || []).slice(0, 5)) + "</div>";
+    html += '<div><div class="card"><div class="card-h"><div><div class="card-t">最近记录</div><div class="card-d">最新的重建、注册与安全事件</div></div><a class="btn ghost sm" href="#/logs">全部</a></div>' + logList((d.logs || []).slice(0, 5)) + "</div></div></div>";
     return html;
   }
 
@@ -311,8 +321,8 @@
       if (!byGroup[p.group]) { byGroup[p.group] = []; groups.push(p.group); }
       byGroup[p.group].push(p);
     });
-    html += '<div class="card"><div class="card-h"><div><div class="card-t">MASQUE SNI</div><div class="card-d">当前生效：<code class="mono">' + esc(st ? st.sni : "—") + '</code>。更改后立即重建订阅。</div></div></div>' +
-      '<form data-form="sni" class="form-grid">' +
+    html += '<div class="cols"><div><div class="card"><div class="card-h"><div><div class="card-t">MASQUE SNI</div><div class="card-d">当前生效：<code class="mono">' + esc(st ? st.sni : "—") + '</code>。更改后立即重建订阅。</div></div></div>' +
+      '<form data-form="sni">' +
       '<div class="field"><label for="sniPreset">预设域名</label><select class="input" id="sniPreset" name="sniPreset">' +
       groups.map(function (g) {
         return '<optgroup label="' + esc(g) + '">' + byGroup[g].map(function (p) {
@@ -320,13 +330,13 @@
         }).join("") + "</optgroup>";
       }).join("") + "</select>" +
       '<div class="hint">预设都是 Cloudflare 侧可达的大站域名，用于伪装 MASQUE 握手的 SNI。</div></div>' +
-      '<div class="field"><label for="sniCustom">自定义 SNI</label><input class="input mono" id="sniCustom" name="sniCustom" value="' + esc(stt.sniCustom) + '" placeholder="example.com（仅在选择「自定义」时生效）" maxlength="253"></div>' +
-      '<div class="full btn-row"><button class="btn" type="submit">保存 SNI</button></div></form></div>';
+      '<div class="field" style="margin-top:14px"><label for="sniCustom">自定义 SNI</label><input class="input mono" id="sniCustom" name="sniCustom" value="' + esc(stt.sniCustom) + '" placeholder="example.com（仅在选择「自定义」时生效）" maxlength="253"></div>' +
+      '<div class="btn-row" style="margin-top:14px"><button class="btn" type="submit">保存 SNI</button></div></form></div></div>';
 
     // 模式
-    html += '<div class="card"><div class="card-h"><div><div class="card-t">运行模式</div><div class="card-d">切换后立即重建订阅。基础模式更轻、节点少；全家桶包含 MasqueOverMasque 与 VPNGate 家宽节点源。</div></div></div>' +
+    html += '<div><div class="card"><div class="card-h"><div><div class="card-t">运行模式</div><div class="card-d">切换后立即重建订阅。基础模式更轻、节点少；全家桶包含 MasqueOverMasque 与 VPNGate 家宽节点源。</div></div></div>' +
       '<div class="row"><div><div class="row-t">当前模式</div><div class="row-d">MoM 全家桶：节点更多但需要 mihomo Alpha 与内层 WARP；基础 MASQUE：只保留 4×7 + 官方域名接入点。</div></div>' +
-      '<div class="row-r">' + segGroup("mode", stt.mode, [["mom", "MoM 全家桶"], ["warp", "基础 MASQUE"]]) + "</div></div></div>";
+      '<div class="row-r">' + segGroup("mode", stt.mode, [["mom", "MoM 全家桶"], ["warp", "基础 MASQUE"]]) + "</div></div></div></div></div>";
 
     // 传输与拥塞
     html += '<div class="card"><div class="card-h"><div><div class="card-t">传输与拥塞控制</div><div class="card-d">CC 只影响内层 QUIC/H3；外层 MASQUE 可选 BBR。修改后重建订阅。</div></div></div>' +

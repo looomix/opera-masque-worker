@@ -297,3 +297,56 @@ test("worker 端到端流程", async (t) => {
     assert.ok((await home.text()).includes("初始化管理面板"));
   });
 });
+
+test("访问密码 ACCESS_PASSWORD 全站门禁", async () => {
+  const env = { KV: new FakeKV(), ACCESS_PASSWORD: "Gate-Pass-123" };
+
+  let r = await call(env, "/");
+  assert.equal(r.status, 200);
+  assert.ok((await r.text()).includes("访问验证"));
+
+  r = await call(env, "/api/overview");
+  assert.equal(r.status, 401);
+  r = await call(env, "/sub?token=whatever");
+  assert.equal(r.status, 404);
+  r = await call(env, "/login");
+  let html = await r.text();
+  assert.ok(html.includes("访问验证") && !html.includes("登录管理面板"));
+
+  r = await call(env, "/gate", { method: "POST", body: { password: "wrong" } });
+  assert.equal(r.status, 401);
+  r = await call(env, "/gate", { method: "POST", body: { password: "Gate-Pass-123" } });
+  assert.equal(r.status, 200);
+  const gateCookie = r.headers.get("set-cookie").split(";")[0];
+  assert.ok(gateCookie.startsWith("om_gate="));
+
+  // 通过门禁后回到正常初始化流程
+  r = await call(env, "/", { cookie: gateCookie });
+  assert.ok((await r.text()).includes("初始化管理面板"));
+  r = await call(env, "/api/setup", { method: "POST", cookie: gateCookie, body: { password: "Str0ng-Pass!" } });
+  assert.equal(r.status, 200);
+  r = await call(env, "/login", { method: "POST", cookie: gateCookie, body: { password: "Str0ng-Pass!" } });
+  assert.equal(r.status, 200);
+  const cookie = gateCookie + "; " + r.headers.get("set-cookie").split(";")[0];
+
+  r = await call(env, "/api/overview", { cookie });
+  assert.equal(r.status, 200);
+  const ov = await r.json();
+  assert.ok(ov.links.clash.includes("pw=Gate-Pass-123"));
+  const token = ov.defaultToken;
+
+  // 仅带 token：未过门禁 → 404；带 pw / 请求头 / Cookie → 放行
+  r = await call(env, "/sub?token=" + encodeURIComponent(token));
+  assert.equal(r.status, 404);
+  r = await call(env, "/sub?token=" + encodeURIComponent(token) + "&pw=Gate-Pass-123");
+  assert.equal(r.status, 503);
+  r = await call(env, "/sub?token=" + encodeURIComponent(token), { headers: { "x-access-password": "Gate-Pass-123" } });
+  assert.equal(r.status, 503);
+  r = await call(env, "/sub?token=" + encodeURIComponent(token), { cookie: gateCookie });
+  assert.equal(r.status, 503);
+
+  // 未通过门禁时 /gate 也可作为入口 GET 到门禁页
+  r = await call(env, "/gate");
+  assert.equal(r.status, 200);
+  assert.ok((await r.text()).includes("访问验证"));
+});

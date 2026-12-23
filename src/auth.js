@@ -182,3 +182,36 @@ export function normalizePath(p) {
 }
 
 export { b64utf8 };
+
+// ---------- 访问密码（可选环境变量 ACCESS_PASSWORD）：保护整个站点 + 订阅链接 ----------
+// 设置后：所有页面/API/订阅链接都需要先通过访问密码；
+//   - 面板：/gate 输入访问密码 → 写入 30 天有效的 om_gate Cookie
+//   - 订阅链接：?pw=<访问密码>（面板生成的链接会自动带上）或请求头 x-access-password
+export const GATE_COOKIE = "om_gate";
+
+export function accessPassword(env) {
+  return String((env && env.ACCESS_PASSWORD) || "").trim();
+}
+
+export async function accessGateKey(env) {
+  const pw = accessPassword(env);
+  if (!pw) return "";
+  return hmac(pw, "opera-masque-access-gate-v1");
+}
+
+export async function checkAccess(req, env, url) {
+  const pw = accessPassword(env);
+  if (!pw) return { required: false, ok: true };
+  const key = await accessGateKey(env);
+  const cookie = readCookie(req, GATE_COOKIE);
+  if (cookie && safeEqual(cookie, key)) return { required: true, ok: true, via: "cookie" };
+  const q = url.searchParams.get("pw") || "";
+  if (q && safeEqual(q, pw)) return { required: true, ok: true, via: "query" };
+  const h = req.headers.get("x-access-password") || "";
+  if (h && safeEqual(h, pw)) return { required: true, ok: true, via: "header" };
+  return { required: true, ok: false };
+}
+
+export function gateCookieHeader(key) {
+  return `${GATE_COOKIE}=${key}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${30 * 24 * 3600}`;
+}

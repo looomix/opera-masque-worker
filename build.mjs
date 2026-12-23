@@ -8,7 +8,13 @@ import { fileURLToPath } from "node:url";
 const root = path.dirname(fileURLToPath(import.meta.url));
 const p = (...x) => path.join(root, ...x);
 
-const css = fs.readFileSync(p("src/client/app.css"), "utf8");
+const rawCss = fs.readFileSync(p("src/client/app.css"), "utf8");
+// 把壁纸占位符替换为内联 data URI（CSP 已允许 img-src data:）
+const toDataUri = (file) => "data:image/jpeg;base64," + fs.readFileSync(p("src/client", file)).toString("base64");
+const css = rawCss
+  .replace("__WALL_LIGHT__", () => toDataUri("wall-light.jpg"))
+  .replace("__WALL_DARK__", () => toDataUri("wall-dark.jpg"));
+if (/__WALL_(LIGHT|DARK)__/.test(css)) throw new Error("壁纸占位符未替换完全：请检查 src/client/app.css");
 const clientJs = [fs.readFileSync(p("src/client/qr.js"), "utf8"), fs.readFileSync(p("src/client/app.js"), "utf8")].join("\n");
 
 const result = await build({

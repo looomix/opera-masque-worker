@@ -39,6 +39,23 @@ function authPage(kind) {
   );
 }
 
+function gatePage() {
+  return (
+    '<div class="auth"><div class="auth-card">' +
+    BRAND +
+    "<h1>访问验证</h1>" +
+    '<p class="muted">本站已开启访问密码，请输入访问密码后继续。</p>' +
+    '<form id="authForm" method="post" action="/gate">' +
+    '<div class="field"><label for="password">访问密码</label>' +
+    '<input class="input" id="password" name="password" type="password" autocomplete="current-password" required autofocus></div>' +
+    '<div class="auth-msg" id="authMsg"></div>' +
+    '<button class="btn primary" type="submit" style="height:44px">进入</button>' +
+    "</form>" +
+    '<div class="auth-foot">访问密码由部署者在 Cloudflare 环境变量 <code class="mono">ACCESS_PASSWORD</code> 中设置 · 验证后本设备 30 天免输</div>' +
+    "</div></div>"
+  );
+}
+
 function noKvPage() {
   return (
     '<div class="auth"><div class="auth-card">' +
@@ -71,6 +88,7 @@ export function renderShell({ mode = "app", boot = null } = {}) {
   const body =
     mode === "setup" ? authPage("setup") :
     mode === "login" ? authPage("login") :
+    mode === "gate" ? gatePage() :
     mode === "nokv" ? noKvPage() : appPage();
   const bootScript = boot ? `<script>window.__BOOT__=${bootJson(boot)};</script>` : "";
   return (

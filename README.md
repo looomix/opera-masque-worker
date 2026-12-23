@@ -19,7 +19,8 @@
 - **路由可调**：伪装 SNI 预设/自定义、内层拥塞控制（BBRv3 / BBR / Cubic / Reno）、外层 BBR 与 profile、IPv6、UDP、MTU。
 - **安全**：管理面板 Cookie 会话与订阅 Token 分离、CSRF/Origin 校验、CSP 与安全响应头、登录失败双层限速（15 分钟 8 次）、订阅路径可改、主令牌永不过期开关、多 Token（独立吊销/有效期/最近使用）。
 - **运维**：审计日志、一键诊断（含面板域名 ECH 检测）、Telegram / Webhook 通知、Cloudflare 用量查询、备份导出（默认脱敏）与恢复/重置、版本检查（可选）、定时重建（Cron 或“访问时懒重建”）。
-- **界面**：纯本地渲染的浅色极简 SaaS 风格面板（5 页：概览 / 订阅 / 路由 / 设置 / 日志），深色模式跟随系统或手动切换，移动端底部导航；二维码纯前端生成（不经过第三方服务）。
+- **防偷看**：可选环境变量 `ACCESS_PASSWORD` 给整个站点加访问门禁（面板访问验证页 + 订阅链接 `&pw=` 校验，验证后 30 天免输）；未设置时保持「管理密码 + 随机订阅 Token」两层保护。
+- **界面**：Aurora Glass 毛玻璃风格面板（5 页：概览 / 订阅 / 路由 / 设置 / 日志），浅色 / 深色两套壁纸随主题切换并有跟随系统开关，桌面侧栏 + 移动端底部胶囊导航；二维码纯前端生成（不经过第三方服务）。
 
 ## 快速部署（约 5 分钟）
 
@@ -80,7 +81,10 @@ npx wrangler deploy
 
 | 变量 | 作用 |
 | --- | --- |
+| `ACCESS_PASSWORD` | **可选 · 访问密码（全站门禁）**。设置后，打开面板任意页面、调用任意 `/api/*`、访问订阅链接前都必须先输入该密码：面板会停在「访问验证」页（验证一次 30 天免输）；订阅链接需带 `&pw=访问密码`（面板里复制的链接会自动带上）或请求头 `x-access-password`。不设置则保持现状：面板由初始化时设置的管理密码保护，订阅链接由随机 Token 保护。 |
 | `UPDATE_REPO` | `用户名/仓库名`。设置后，设置页「检查更新」会请求 GitHub Release 并与当前版本比较；不设置则只显示提示。 |
+
+> 要「打开链接就被拦在密码页」，请在 Cloudflare 环境变量里加上 `ACCESS_PASSWORD`（值自定，建议 10 位以上）。它和管理密码是两层：`ACCESS_PASSWORD` 管「能不能看到这个站」，管理密码管「能不能进后台改设置」。
 
 ## 订阅响应头
 
@@ -107,7 +111,7 @@ src/
   notify.js             通知（Telegram / Webhook）
   ui.js + client/*      服务端外壳 + 零依赖前端（app.css / app.js / qr.js）
 build.mjs               esbuild 打包成单文件
-tests/                  node:test 测试（28 项：单元 + Worker 端到端）
+tests/                  node:test 测试（29 项：单元 + Worker 端到端）
 tools/                  仅开发用：本地预览服务器、Edge 截图脚本
 ```
 
@@ -115,21 +119,26 @@ tools/                  仅开发用：本地预览服务器、Edge 截图脚本
 
 ```bash
 npm run build      # 打包 _worker.js
-npm test           # 28 项测试（无需网络）
+npm test           # 29 项测试（无需网络）
 npm run check      # 语法检查
 node tools/preview-server.mjs 4599   # 假数据预览 UI → http://127.0.0.1:4599
 ```
 
 ## 界面预览
 
-| 概览 | 订阅 | 设置 |
+| 概览（浅色） | 概览（深色） | 订阅 |
 | --- | --- | --- |
-| ![概览](docs/screenshots/overview.png) | ![订阅](docs/screenshots/subscription.png) | ![设置](docs/screenshots/settings.png) |
+| ![概览](docs/screenshots/overview.png) | ![深色](docs/screenshots/dark.png) | ![订阅](docs/screenshots/subscription.png) |
 
-深色模式与移动端见 [`docs/screenshots`](docs/screenshots)。
+| 路由 | 设置 | 移动端 |
+| --- | --- | --- |
+| ![路由](docs/screenshots/routing.png) | ![设置](docs/screenshots/settings.png) | ![移动端](docs/screenshots/mobile.png) |
+
+界面为 Aurora Glass 风格：浅色 / 深色两套壁纸直接内联在 `_worker.js` 中（不额外请求图片、CSP 允许 `img-src data:`），卡片与侧栏使用毛玻璃效果；开启 `ACCESS_PASSWORD` 后多一张「访问验证」页（`docs/screenshots/gate.png`）。
 
 ## 常见问题
 
+- **设置了 `ACCESS_PASSWORD` 后，客户端订阅突然 404**：订阅链接需要带 `&pw=访问密码`。回到面板重新复制一次订阅链接（会自动附带 `pw`），或把密码通过请求头 `x-access-password` 传给客户端/中转。
 - **订阅返回 404**：确认路径与 `token` 正确；密码修改后所有订阅 Token（主令牌与附加 Token）都会失效，需从面板重新复制链接。
 - **订阅返回 503**：尚未注册 WARP 设备，或首次重建失败。打开面板看诊断 / 日志。
 - **面板提示「KV 未绑定」**：检查绑定变量名必须是大写 `KV`，且改完后重新部署。

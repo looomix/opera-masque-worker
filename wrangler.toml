@@ -8,6 +8,11 @@ workers_dev = true
 binding = "KV"
 id = "<your-kv-namespace-id>"
 
+# 可选变量（需要时取消注释；ACCESS_PASSWORD 建议用 `npx wrangler secret put ACCESS_PASSWORD` 写入，避免明文进仓库）
+# [vars]
+# UPDATE_REPO = "looomix/opera-masque-worker"
+# ACCESS_PASSWORD = "换成一个你自己的访问密码"
+
 # 可选：每 4 小时自动重建订阅（免费版 Cron 也可用；不需要可整段删除）
 [triggers]
 crons = ["0 */4 * * *"]

@@ -29,7 +29,7 @@ const settings = {
 const token = "0.demo-token-for-preview-only";
 const base = `${origin}/sub?token=${token}`;
 const boot = {
-  mode: "app", version: "2.0.0", origin, host: `127.0.0.1:${port}`, subPath: "sub", defaultToken: token,
+  mode: "app", version: "2.1.0", origin, host: `127.0.0.1:${port}`, subPath: "sub", defaultToken: token,
   links: { clash: base, shadowrocket: base + "&target=shadowrocket", usque: base + "&target=usque" },
   tokens: [
     { id: "ab12cd34ef56", name: "书房电脑", note: "", createdAt: iso(-86400000), expiresAt: iso(29 * 86400000), lastUsedAt: iso(-300000) },
@@ -37,7 +37,7 @@ const boot = {
   ],
   settings,
   state: {
-    version: "2.0.0", mode: "mom", updatedAt: iso(-600000), expiresAt: iso(3.8 * 3600000),
+    version: "2.1.0", mode: "mom", updatedAt: iso(-600000), expiresAt: iso(3.8 * 3600000),
     stats: { entries: 57, landings: 7, combos: 399, momEntries: 13, vgEnabled: true, mode: "mom" },
     sni: "www.microsoft.com", transport: { network: "quic", ccMode: "bbr3", outerCc: "bbr", bbrProfile: "aggressive", udp: true, mtu: 1280 },
     warp: { deviceId: "demo", ipv4: "172.16.0.2", ipv6: "2606:4700:110:8a36::2", registeredAt: iso(-2 * 86400000) },
@@ -58,7 +58,10 @@ const boot = {
 };
 
 function buildHtml(mode) {
-  const css = fs.readFileSync(path.join(root, "src/client/app.css"), "utf8");
+  const dataUri = (f) => "data:image/jpeg;base64," + fs.readFileSync(path.join(root, "src/client", f)).toString("base64");
+  const css = fs.readFileSync(path.join(root, "src/client/app.css"), "utf8")
+    .replace("__WALL_LIGHT__", () => dataUri("wall-light.jpg"))
+    .replace("__WALL_DARK__", () => dataUri("wall-dark.jpg"));
   const js = fs.readFileSync(path.join(root, "src/client/qr.js"), "utf8") + "\n" + fs.readFileSync(path.join(root, "src/client/app.js"), "utf8");
   let html = renderShell({ mode, boot: mode === "app" ? boot : null });
   html = html.replace("/*__APP_CSS__*/", () => css).replace("/*__APP_JS__*/", () => js);
@@ -80,8 +83,9 @@ const server = http.createServer((req, res) => {
     res.writeHead(code, { "content-type": "application/json; charset=utf-8" });
     res.end(JSON.stringify(obj));
   };
-  if (url.pathname === "/" || url.pathname === "/login" || url.pathname === "/setup") {
-    const mode = url.pathname === "/setup" ? "setup" : url.pathname === "/login" ? "login" : "app";
+  if (url.pathname === "/gate" && req.method === "POST") return send({ ok: true });
+  if (url.pathname === "/" || url.pathname === "/login" || url.pathname === "/setup" || url.pathname === "/gate") {
+    const mode = url.pathname === "/setup" ? "setup" : url.pathname === "/login" ? "login" : url.pathname === "/gate" ? "gate" : "app";
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     res.end(buildHtml(mode));
     return;
