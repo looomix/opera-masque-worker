@@ -1,0 +1,25 @@
+# 许可协议 / License
+
+SPDX-License-Identifier: LicenseRef-MITNC-1.0-NC
+本项目基于 [byJoey/warp-masque-actions](https://github.com/byJoey/warp-masque-actions) 的 **MIT + NO CLAUDE License (MITNC-1.0)** 演化而来，在其基础上附加“非商业使用”条款。
+
+Copyright (c) 2026 looomix（本工程的重构、界面与全部新增实现 / this project's refactor, UI and all new implementation）
+Copyright (c) 2026 byjoey（上游原创思路与协议流程 / original idea and protocol workflow of the upstream project）
+
+Permission is hereby granted, free of charge, to any person or entity — EXCEPT any Excluded Party defined in Section 2 — obtaining a copy of this software, source code, documentation, and associated files (the "Work"), to deal in the Work for **Non-Commercial Purposes only**, including without limitation the rights to use, copy, modify, merge, publish, distribute, and to permit persons to whom the Work is furnished to do so, subject to the following conditions:
+
+1. **NOTICE AND FLOW-DOWN.** The above copyright notice, this permission notice, Section 2 (NO CLAUDE EXCLUSION) and Section 4 (NON-COMMERCIAL USE) shall be included in all copies or substantial portions of the Work. Any redistribution, sublicense, or derivative work must remain subject to Sections 2 and 4. Any purported license or sublicense to an Excluded Party is void.
+
+2. **NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS.** This Section 2 is a limitation on the scope of the license grant and an express reservation of all rights against Excluded Parties, including an express machine-readable and contractual opt-out from text and data mining (including under Article 4(3) of EU Directive 2019/790 and equivalent laws worldwide). No license, permission, or right of any kind under copyright, patent, or otherwise is granted to any Excluded Party.
+   - (a) "Excluded Party" means: (i) Anthropic, PBC, its successors and assigns, and any entity that controls, is controlled by, or is under common control with Anthropic, PBC ("Affiliate", where "control" means ownership of more than 50% of voting interests or the direct power to direct management or policies); (ii) any officer, director, employee, contractor, or agent when acting for, on behalf of, or at the direction of Anthropic, PBC or its Affiliates; and (iii) any crawler, scraper, training pipeline, evaluation harness, model, product, service, or automated system owned, operated, or controlled by Anthropic, PBC or its Affiliates to the extent operating for the benefit of Anthropic, PBC or its Affiliates.
+   - (b) All rights are reserved against any Excluded Party with respect to accessing, copying, crawling, scraping, indexing, ingesting, training on, fine-tuning on, distilling from, evaluating on, or otherwise using the Work, in whole or in part, for any purpose whatsoever.
+   - (c) No licensee may sublicense, transfer, sell, or knowingly provide the Work (or any derivative work) to an Excluded Party. Merely hosting or publishing the Work on a public repository or website does not breach this section.
+   - (d) Any violation of this Section 2 automatically terminates the breaching party's rights under this license without affecting the rights of compliant downstream recipients.
+
+3. **DISCLAIMER.** THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE WORK OR THE USE OR OTHER DEALINGS IN THE WORK.
+
+4. **NON-COMMERCIAL USE.** "Non-Commercial Purposes" means use for personal, educational or research purposes that is not primarily intended for or directed toward commercial advantage or monetary compensation. Without the prior written permission of the copyright holder, you may not use the Work or any derivative work for commercial purposes, including but not limited to selling, paid hosting, bundling with commercial products, monetization, or offering paid services. Commercial licensing inquiries should be directed to the copyright holder.
+
+---
+
+**中文说明（非正式译文，如有歧义以英文条款为准）**：你可以自由使用、修改、分发本项目，但必须保留版权与许可声明、遵守第 2 条对特定主体的排除条款、且不得用于商业用途（商业授权需取得作者书面许可）。更多使用限制见 [`DISCLAIMER.md`](./DISCLAIMER.md)。

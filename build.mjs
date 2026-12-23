@@ -1,0 +1,41 @@
+// 构建脚本：把 src/ 打包成根目录单文件 _worker.js（可直接粘贴到 Cloudflare 或 Pages 上传）
+// 不依赖任何运行时库；产物 ESM 格式，export default { fetch, scheduled }
+import { build } from "esbuild";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const p = (...x) => path.join(root, ...x);
+
+const css = fs.readFileSync(p("src/client/app.css"), "utf8");
+const clientJs = [fs.readFileSync(p("src/client/qr.js"), "utf8"), fs.readFileSync(p("src/client/app.js"), "utf8")].join("\n");
+
+const result = await build({
+  entryPoints: [p("src/index.js")],
+  bundle: true,
+  format: "esm",
+  platform: "neutral",
+  target: "es2022",
+  write: false,
+  charset: "utf8",
+  legalComments: "none",
+  logLevel: "warning"
+});
+
+let out = result.outputFiles[0].text;
+
+if (!out.includes("/*__APP_CSS__*/") || !out.includes("/*__APP_JS__*/")) {
+  throw new Error("UI 占位符缺失：请检查 src/ui.js");
+}
+if (/<\/script/i.test(clientJs)) throw new Error("客户端脚本里不能出现 </script 字面量");
+if (/<\/style/i.test(css)) throw new Error("CSS 里不能出现 </style 字面量");
+
+// 注入到服务端模板字符串里，需要转义反斜杠、反引号与 ${ 序列
+const escLit = (s) => s.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${");
+out = out.replace("/*__APP_CSS__*/", () => escLit(css.trim()));
+out = out.replace("/*__APP_JS__*/", () => escLit(clientJs.trim()));
+
+fs.writeFileSync(p("_worker.js"), out);
+const kb = (Buffer.byteLength(out, "utf8") / 1024).toFixed(1);
+console.log(`built _worker.js (${kb} KB)`);

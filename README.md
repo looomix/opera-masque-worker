@@ -1,1 +1,126 @@
-init
+# Opera over WARP · MASQUE 订阅生成器（单文件 Worker）
+
+> 把「Opera 免费 VPN 落地 + Cloudflare WARP（MASQUE）」组合成一个可直接导入 mihomo（Clash Meta）的订阅。
+> 单一 `_worker.js`，零依赖，免费版 Cloudflare Workers / Pages 即可部署，自带浅色极简管理面板。
+
+本工程由 [byJoey/warp-masque-actions](https://github.com/byJoey/warp-masque-actions) 的理念演化而来：把原 `warp-masque-actions` 的两份重复脚本（基础 MASQUE 与 MaskOverMasque 全家桶）合并为一份代码，用一个「运行模式」开关切换，并重写了界面与全部运行逻辑。原项目的版权与贡献仍归其作者所有（见[致谢](#致谢)）。
+
+> 许可协议：在 [byJoey/warp-masque-actions](https://github.com/byJoey/warp-masque-actions) 的 **MITNC-1.0** 基础上附加非商用条款，见 [`LICENSE`](./LICENSE) 与 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。
+
+---
+
+## 特性
+
+- **一个文件、两种模式**：`MoM 全家桶`（Opera 落地 + WARP → 内层 WARP → 目标的多跳，含 VPNGate 家宽节点源）与 `基础 MASQUE`（仅 57 个 Cloudflare 入口、不注册内层设备、不启用 VPNGate）。
+- **多端订阅**：同一链接默认输出 Clash/mihomo YAML；`&target=shadowrocket` 输出 56 条 `masque://` 链接；`&target=usque` 输出 usque 客户端 JSON。
+- **规则与分流**：三分档规则集（完整 / 精简 / MRS 二进制规则，MRS 体积小、加载快）、广告拦截开关、规则源镜像（GitHub / jsDelivr / 自定义前缀）、自定义规则（白名单校验，防止 YAML 注入）、节点 Emoji 与 Qure 策略组图标。
+- **路由可调**：伪装 SNI 预设/自定义、内层拥塞控制（BBRv3 / BBR / Cubic / Reno）、外层 BBR 与 profile、IPv6、UDP、MTU。
+- **安全**：管理面板 Cookie 会话与订阅 Token 分离、CSRF/Origin 校验、CSP 与安全响应头、登录失败双层限速（15 分钟 8 次）、订阅路径可改、主令牌永不过期开关、多 Token（独立吊销/有效期/最近使用）。
+- **运维**：审计日志、一键诊断（含面板域名 ECH 检测）、Telegram / Webhook 通知、Cloudflare 用量查询、备份导出（默认脱敏）与恢复/重置、版本检查（可选）、定时重建（Cron 或“访问时懒重建”）。
+- **界面**：纯本地渲染的浅色极简 SaaS 风格面板（5 页：概览 / 订阅 / 路由 / 设置 / 日志），深色模式跟随系统或手动切换，移动端底部导航；二维码纯前端生成（不经过第三方服务）。
+
+## 快速部署（约 5 分钟）
+
+### 方式 A：Cloudflare Pages（推荐，不用命令行）
+
+1. Cloudflare 控制台 → **存储和数据库 → KV** → 创建命名空间（名字随意，如 `opera-masque`）。
+2. **Workers 和 Pages → 创建 → Pages → 直接上传**，上传本目录的 `_worker.js` 即可（Pages 会自动识别该文件作为 Functions 入口）。
+3. 项目 **设置 → 绑定 → 添加 → KV 命名空间**，变量名填 **`KV`**，选择第 1 步的命名空间，保存后重新部署一次。
+4. 打开分配的 `*.pages.dev` 地址 → 设置管理密码 → 点「注册 WARP」→ 回到「订阅」页复制链接或扫码。
+
+### 方式 B：Cloudflare Workers + wrangler
+
+```bash
+npm install
+npm run build          # 生成 _worker.js
+npx wrangler kv namespace create KV   # 把返回的 id 填进 wrangler.toml
+npx wrangler deploy
+```
+
+`wrangler.toml` 已带 `[triggers] crons = ["0 */4 * * *"]`（每 4 小时定时重建）；不需要可在控制台关闭或删除该段。Pages 没有 Cron，订阅缓存过期后首次请求会自动懒重建，效果相同。
+
+### 导入到客户端
+
+- mihomo / Clash Meta（需支持 `masque` 出站；MoM 模式需支持 `dialer-proxy`；MRS 规则需较新的 mihomo）：直接导入订阅链接。
+- Shadowrocket：订阅页切到「Shadowrocket」，复制带 `target=shadowrocket` 的链接。
+- usque：切到「usque JSON」。
+- 订阅路径可在「订阅」页改成任意 `^[A-Za-z0-9_-]{1,64}$` 字符串（保留字除外），旧路径立即 404。
+
+## 环境变量（可选）
+
+| 变量 | 作用 |
+| --- | --- |
+| `UPDATE_REPO` | `用户名/仓库名`。设置后，设置页「检查更新」会请求 GitHub Release 并与当前版本比较；不设置则只显示提示。 |
+
+## 订阅响应头
+
+- `Content-Type`：`text/yaml; charset=utf-8`（clash）/ `text/plain`（shadowrocket）/ `application/json`（usque）
+- `ETag` + `If-None-Match`：未变化返回 `304`
+- `profile-title`、`profile-update-interval`（小时）
+- 可选 `subscription-userinfo`（设置里填了流量/到期日才输出，供客户端显示进度条）
+- `Cache-Control: no-store`
+
+## 目录结构
+
+```
+_worker.js              构建产物（部署这一个文件）
+src/
+  index.js              入口：路由、鉴权、CSRF、安全头、Cron
+  store.js              KV 读写、重建与缓存、审计日志
+  config.js             mihomo YAML 配置生成（规则集/策略组/节点命名/VPNGate provider）
+  opera.js              Opera 免费 VPN 接口（注册设备 + discover 落地）
+  warp.js               Cloudflare WARP 设备注册 / 更新（含 35 秒冷却与 1015 处理）
+  vpngate.js            VPNGate 节点抓取与缓存（5 分钟，需内部 Token）
+  sni.js / domains.js   伪装 SNI 预设、入口与域名
+  auth.js               密码会话、订阅 Token、登录限速
+  diagnose.js           运行诊断（含面板域名 ECH 检测）
+  notify.js             通知（Telegram / Webhook）
+  ui.js + client/*      服务端外壳 + 零依赖前端（app.css / app.js / qr.js）
+build.mjs               esbuild 打包成单文件
+tests/                  node:test 测试（28 项：单元 + Worker 端到端）
+tools/                  仅开发用：本地预览服务器、Edge 截图脚本
+```
+
+## 开发
+
+```bash
+npm run build      # 打包 _worker.js
+npm test           # 28 项测试（无需网络）
+npm run check      # 语法检查
+node tools/preview-server.mjs 4599   # 假数据预览 UI → http://127.0.0.1:4599
+```
+
+## 界面预览
+
+| 概览 | 订阅 | 设置 |
+| --- | --- | --- |
+| ![概览](docs/screenshots/overview.png) | ![订阅](docs/screenshots/subscription.png) | ![设置](docs/screenshots/settings.png) |
+
+深色模式与移动端见 [`docs/screenshots`](docs/screenshots)。
+
+## 常见问题
+
+- **订阅返回 404**：确认路径与 `token` 正确；密码修改后主令牌会失效，需从面板重新复制链接（附加 Token 不受影响）。
+- **订阅返回 503**：尚未注册 WARP 设备，或首次重建失败。打开面板看诊断 / 日志。
+- **面板提示「KV 未绑定」**：检查绑定变量名必须是大写 `KV`，且改完后重新部署。
+- **重建报 1015 / 冷却中**：WARP 设备注册有 35 秒冷却，Cloudflare 对同出口的过度注册会返回 1015 限流。等待 30 秒以上再试，不要连续点击。Cron 重建不会注册新的 WARP 设备。
+- **没有执行「注册内层」**：MoM 模式下若未注册内层设备，配置会自动跳过内层节点（仅少 13 个入口，不影响其他节点）。
+- **升级后令牌失效**：v2 的 Token 算法有变化，升级后需要重新从面板复制链接。
+- **隐私**：订阅链接里的 Token 等价于密码，请勿公开分享；也建议不要在 Cloudflare 日志中保留完整 URL。
+
+## 安全与合规
+
+- 本工具仅做协议配置生成，不托管任何代理服务，也不提供任何网络内容。
+- 使用前请阅读 [`DISCLAIMER.md`](./DISCLAIMER.md)（中英双语免责声明），在所在地区法律法规允许的范围内使用。
+
+## 致谢
+
+本项目的源头是 [**byJoey/warp-masque-actions**](https://github.com/byJoey/warp-masque-actions) —— 最早是该项目把 Opera 免费 VPN 落地与 Cloudflare WARP（MASQUE）组合成订阅并在社区分享，才有了后续的一切；本项目的协议流程与思路均受其启发，在此向原作者 **byJoey** 致以诚挚谢意。
+
+本工程是在其理念基础上的一次独立重构：合并重复脚本、模块化源码与构建、全新界面，并补齐安全、订阅多格式、规则集与运维能力。
+
+同时感谢以下开源资源的公开接口：
+
+- [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat)（MRS 二进制规则集与 GeoSite 规则）
+- [Koolson/Qure](https://github.com/Koolson/Qure)（策略组图标集）
+- mihomo（Clash Meta）社区对 MASQUE 协议的支持与文档
