@@ -29,7 +29,7 @@ const settings = {
 const token = "0.demo-token-for-preview-only";
 const base = `${origin}/sub?token=${token}`;
 const boot = {
-  mode: "app", version: "2.2.0", origin, host: `127.0.0.1:${port}`, subPath: "sub", defaultToken: token,
+  mode: "app", version: "2.2.1", origin, host: `127.0.0.1:${port}`, subPath: "sub", defaultToken: token,
   links: { clash: base, shadowrocket: base + "&target=shadowrocket", usque: base + "&target=usque" },
   tokens: [
     { id: "ab12cd34ef56", name: "书房电脑", note: "", createdAt: iso(-86400000), expiresAt: iso(29 * 86400000), lastUsedAt: iso(-300000) },
@@ -37,7 +37,7 @@ const boot = {
   ],
   settings,
   state: {
-    version: "2.2.0", mode: "mom", updatedAt: iso(-600000), expiresAt: null,
+    version: "2.2.1", mode: "mom", updatedAt: iso(-600000), expiresAt: null,
     stats: { entries: 57, landings: 7, combos: 399, momEntries: 13, vgEnabled: true, mode: "mom" },
     sni: "www.microsoft.com", transport: { network: "quic", ccMode: "bbr3", outerCc: "bbr", bbrProfile: "aggressive", udp: true, mtu: 1280 },
     warp: { deviceId: "demo", ipv4: "172.16.0.2", ipv6: "2606:4700:110:8a36::2", registeredAt: iso(-2 * 86400000) },

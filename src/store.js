@@ -20,12 +20,6 @@ export const K_LOCK = "rebuild:lock";
 export const K_LANDINGS = "opera:landings";
 export const K_LOGS = "logs:audit";
 export const K_TOKENS = "auth:tokens";
-export const K_USAGE = "stat:usage:cache";
-
-// 按需生成模式：订阅只在首次使用 / 手动刷新 / 修改设置时生成，之后长期有效、不设过期时间，
-// 不做定时或过期自动重建（避免无意义的 KV 写入与外部接口调用）。
-export const TTL_MS = 0;
-export const SKEW_MS = 10 * 60 * 1e3;
 export const DEFAULT_SUB = "sub";
 
 export const CC_MODES = ["cubic", "bbr", "bbr3", "reno"];
@@ -326,13 +320,6 @@ export async function rebuild(env, { ctx = null, origin = "", trigger = "manual"
   }
 }
 
-export function isFresh(state) {
-  if (!state) return false;
-  // 新版本不再给订阅设置过期时间：没有 expiresAt 视为永久有效
-  if (!state.expiresAt) return true;
-  return Date.parse(state.expiresAt) - SKEW_MS > Date.now();
-}
-
 export async function ensureConfig(env, { ctx = null, origin = "" } = {}) {
   const state = await env.KV.get(K_STATE, "json");
   const yaml = await env.KV.get(K_CFG);
@@ -362,11 +349,4 @@ export async function ensureConfig(env, { ctx = null, origin = "" } = {}) {
   } catch {
     return yaml || null;
   }
-}
-
-export function maskSecret(v, keep = 4) {
-  const s = String(v || "");
-  if (!s) return "";
-  if (s.length <= keep * 2) return "*".repeat(s.length);
-  return `${s.slice(0, keep)}…${s.slice(-keep)}`;
 }

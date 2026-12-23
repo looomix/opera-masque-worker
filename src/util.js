@@ -1,5 +1,4 @@
-export const VERSION = "2.2.0";
-export const BUILD_TAG = "opera-masque-worker/2";
+export const VERSION = "2.2.1";
 
 export const enc = new TextEncoder();
 
@@ -73,11 +72,4 @@ export async function fetchWithTimeout(url, init = {}, ms = 15000) {
   } finally {
     clearTimeout(timer);
   }
-}
-
-export function fmtBytes(n) {
-  const v = Number(n) || 0;
-  if (v < 1024) return `${v} B`;
-  if (v < 1048576) return `${(v / 1024).toFixed(1)} KB`;
-  return `${(v / 1048576).toFixed(2)} MB`;
 }

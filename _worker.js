@@ -1,5 +1,5 @@
 // src/util.js
-var VERSION = "2.2.0";
+var VERSION = "2.2.1";
 var enc = new TextEncoder();
 var b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
 function b64utf8(str) {
@@ -1649,7 +1649,6 @@ var K_LOCK = "rebuild:lock";
 var K_LANDINGS = "opera:landings";
 var K_LOGS = "logs:audit";
 var K_TOKENS = "auth:tokens";
-var SKEW_MS = 10 * 60 * 1e3;
 var DEFAULT_SUB = "sub";
 var CC_MODES = ["cubic", "bbr", "bbr3", "reno"];
 var BBR_PROFILES = ["standard", "conservative", "aggressive"];
@@ -2770,13 +2769,11 @@ var CLIENT_JS = `// 轻量二维码编码器（Byte 模式 / ECC M / 版本 1-20
     qr: svg('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20v.01M20 20v.01M20 17v.01M17 20v.01"/>'),
     plus: svg('<path d="M12 5v14M5 12h14"/>'),
     trash: svg('<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>'),
-    check: svg('<path d="M20 6 9 17l-5-5"/>'),
     alert: svg('<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>'),
     nodes: svg('<circle cx="12" cy="5" r="2.4"/><circle cx="5" cy="19" r="2.4"/><circle cx="19" cy="19" r="2.4"/><path d="M12 7.4 6.4 16.8M12 7.4l5.6 9.4M7.4 19h9.2"/>'),
     layers: svg('<path d="m12 2 10 6-10 6L2 8l10-6z"/><path d="m2 14 10 6 10-6"/>'),
     clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
-    gauge: svg('<path d="M12 14 17 8"/><path d="M3.5 18a9.5 9.5 0 1 1 17 0"/>'),
-    lock: svg('<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>')
+    gauge: svg('<path d="M12 14 17 8"/><path d="M3.5 18a9.5 9.5 0 1 1 17 0"/>')
   };
 
   // ---------- 基础工具 ----------
@@ -2891,7 +2888,7 @@ var CLIENT_JS = `// 轻量二维码编码器（Byte 模式 / ECC M / 版本 1-20
   }
 
   // ---------- 应用 ----------
-  var S = { d: boot, ui: { fmt: "clash", qr: false, diag: null, usage: null, newToken: null, backup: "" } };
+  var S = { d: boot, ui: { fmt: "clash", qr: false, diag: null, usage: null, newToken: null } };
   var PAGES = ["overview", "sub", "routing", "settings", "logs"];
   var FORMATS = {
     clash: { t: "Clash YAML", d: "mihomo Alpha 完整配置（含 MoM / VPNGate / 规则）", file: "opera-masque.yaml" },
@@ -3376,7 +3373,7 @@ var CLIENT_JS = `// 轻量二维码编码器（Byte 模式 / ECC M / 版本 1-20
       var ok = await confirmDlg({ title: "重置设置", message: "仅清除设置（SNI、传输、路由、通知等），保留密码、WARP 设备与订阅缓存。", okText: "重置设置", danger: true });
       if (!ok) return;
       await post("/api/reset", { scope: "settings" });
-      S.ui = { fmt: "clash", qr: false, diag: null, usage: null, newToken: null, backup: "" };
+      S.ui = { fmt: "clash", qr: false, diag: null, usage: null, newToken: null };
       await reload(); render();
       toast("设置已重置", "ok");
     },

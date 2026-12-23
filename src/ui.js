@@ -1,6 +1,4 @@
 // 管理页外壳（静态骨架 + 内联 CSS/JS），所有动态数据由客户端脚本通过 /api 获取
-import { VERSION } from "./util.js";
-
 const CSS = `/*__APP_CSS__*/`;
 const CLIENT_JS = `/*__APP_JS__*/`;
 
@@ -109,5 +107,3 @@ export function renderShell({ mode = "app", boot = null } = {}) {
     "</body></html>"
   );
 }
-
-export const UI_VERSION = VERSION;
