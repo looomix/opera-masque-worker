@@ -25,7 +25,7 @@ function authPage(kind) {
     "</p>" +
     '<form id="authForm" method="post" action="' + (isSetup ? "/api/setup" : "/login") + '">' +
     '<div class="field"><label for="password">' + (isSetup ? "设置密码" : "管理密码") + "</label>" +
-    '<input class="input" id="password" name="password" type="password" autocomplete="' + (isSetup ? "new-password" : "current-password") + '" required minlength="8" autofocus></div>' +
+    '<input class="input" id="password" name="password" type="password" autocomplete="' + (isSetup ? "new-password" : "current-password") + '" required' + (isSetup ? ' minlength="8"' : "") + ' autofocus></div>' +
     (isSetup
       ? '<div class="field"><label for="password2">确认密码</label><input class="input" id="password2" name="password2" type="password" autocomplete="new-password" required minlength="8"></div>' +
         '<div class="field"><label for="setupToken">初始化码（如已配置 SETUP_TOKEN）</label><input class="input mono" id="setupToken" name="setupToken" type="password" autocomplete="off" placeholder="部署时设置了 SETUP_TOKEN 才需要填写"></div>'

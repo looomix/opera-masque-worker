@@ -136,7 +136,7 @@
       var pw2 = f.password2 ? f.password2.value : null;
       if (mode === "setup" && pw !== pw2) { msg.textContent = "两次输入的密码不一致"; return; }
       if (!pw) { msg.textContent = mode === "gate" ? "请输入访问密码" : "请输入密码"; return; }
-      if (mode !== "gate" && pw.length < 8) { msg.textContent = "密码至少 8 位"; return; }
+      if (mode === "setup" && pw.length < 8) { msg.textContent = "密码至少 8 位"; return; }
       var btn = f.querySelector("button[type=submit]");
       btn.disabled = true;
       try {
