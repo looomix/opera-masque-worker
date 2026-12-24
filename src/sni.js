@@ -1,6 +1,5 @@
 // MASQUE SNI 预设与校验
 export const DEFAULT_SNI = "www.microsoft.com";
-export const OFFICIAL_SNI = "zt-masque.cloudflareclient.com";
 
 export const SNI_PRESETS = [
   { value: "speed.cloudflare.com", label: "Cloudflare 测速 · speed.cloudflare.com", group: "推荐" },

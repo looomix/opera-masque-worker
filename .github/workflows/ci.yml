@@ -4,6 +4,13 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -23,3 +30,7 @@ jobs:
           fi
       - run: npm run check
       - run: npm test
+      - name: Wrangler 部署预演（校验 wrangler.toml 与包体积）
+        run: |
+          sed 's/<your-kv-namespace-id>/00000000000000000000000000000000/' wrangler.toml > wrangler.ci.toml
+          npx wrangler deploy --dry-run --outdir dist --config wrangler.ci.toml

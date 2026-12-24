@@ -26,8 +26,12 @@ https://github.com/byJoey/warp-masque-actions/blob/main/LICENSE
 | 资源 | 用途 | 地址 |
 | --- | --- | --- |
 | MetaCubeX/meta-rules-dat | MRS 二进制规则集（GeoSite） | <https://github.com/MetaCubeX/meta-rules-dat> |
+| cmliu/ACL4SSR | 规则集列表（国内、代理、广告等，full / lite 档） | <https://github.com/cmliu/ACL4SSR> |
+| ACL4SSR/ACL4SSR | 规则集列表（通用规则，full / lite 档） | <https://github.com/ACL4SSR/ACL4SSR> |
+| juewuy/ShellClash | 规则集列表（第三方规则，full / lite 档） | <https://github.com/juewuy/ShellClash> |
+| Anti-AD | 广告拦截规则 | <https://github.com/privacy-protection-tools/anti-AD> |
 | Koolson/Qure | 策略组图标集（PNG） | <https://github.com/Koolson/Qure> |
 | mihomo (Clash Meta) | 目标客户端，MASQUE 出站支持 | <https://github.com/MetaCubeX/mihomo> |
-| Cloudflare WARP / Opera 免费 VPN | 被配置的第三方服务，本项目与其无任何关联 | — |
+| Cloudflare WARP / Opera 免费 VPN / VPNGate | 被配置的第三方服务，本项目与其无任何关联 | — |
 
-以上资源的权利归各自权利人所有，本项目与其无隶属、合作或背书关系。
+以上资源仅以公开 URL 形式写入客户端订阅配置（不内嵌、不转发），权利归各自权利人所有，本项目与其无隶属、合作或背书关系；如某个上游规则源不可用，可在面板「路由 → 规则源」切换 `github / jsdelivr / 自定义镜像`。

@@ -1,8 +1,7 @@
 // 一键诊断：KV / 密码 / WARP / 配置缓存 / Opera 落地 / Token / VPNGate / 最近错误 / 面板 ECH
 import { VERSION, fetchWithTimeout } from "./util.js";
-import {
-  getSettings, K_CRED, K_WARP, K_WARP_INNER, K_CFG, K_STATE, K_ERR, K_LANDINGS, K_TOKENS
-} from "./store.js";
+import { accessPassword } from "./auth.js";
+import { getSettings, LANDINGS_STALE_MS, K_CRED, K_WARP, K_WARP_INNER, K_CFG, K_STATE, K_ERR, K_LANDINGS, K_TOKENS } from "./store.js";
 
 /**
  * 检查面板域名的 ECH 发布状态（DoH JSON 查询 HTTPS(65) 记录）
@@ -36,7 +35,7 @@ export async function checkEch(host) {
   }
 }
 
-export async function runDiagnose(env, { host } = {}) {
+export async function runDiagnose(env, { host, origin } = {}) {
   const items = [];
   const add = (name, status, detail) => items.push({ name, status, detail });
 
@@ -46,11 +45,19 @@ export async function runDiagnose(env, { host } = {}) {
   }
   add("KV 绑定", "ok", "KV 命名空间可访问");
 
-  const [cred, warp, warpInner, cfg, state, lastErr, landings, settings, tokens] = await Promise.all([
+  // KV 写权限探针（短 TTL 临时键，检查后立即删除）
+  try {
+    await env.KV.put("diag:ping", String(Date.now()), { expirationTtl: 60 });
+    await env.KV.delete("diag:ping");
+    add("KV 读写权限", "ok", "读写与删除均正常");
+  } catch (e) {
+    add("KV 读写权限", "fail", `KV 写入失败：${String(e?.message || e)}`);
+  }
+
+  const [cred, warp, warpInner, state, lastErr, landings, settings, tokens] = await Promise.all([
     env.KV.get(K_CRED, "json"),
     env.KV.get(K_WARP, "json"),
     env.KV.get(K_WARP_INNER, "json"),
-    env.KV.get(K_CFG),
     env.KV.get(K_STATE, "json"),
     env.KV.get(K_ERR, "json"),
     env.KV.get(K_LANDINGS, "json"),
@@ -59,6 +66,22 @@ export async function runDiagnose(env, { host } = {}) {
   ]);
 
   add("管理密码", cred && cred.hash ? "ok" : "fail", cred && cred.hash ? `已设置（更新于 ${cred.updatedAt || "未知"}）` : "尚未初始化密码");
+  const hasAccessPw = !!accessPassword(env);
+  const hasSetupToken = !!String(env.SETUP_TOKEN || "").trim();
+  add(
+    "访问密码门禁",
+    hasAccessPw ? "ok" : "info",
+    hasAccessPw
+      ? "ACCESS_PASSWORD 已启用（面板与订阅均需访问密码）"
+      : "未设置 ACCESS_PASSWORD（仅靠管理密码 + 订阅 Token；可在 Worker 变量中设置开启）"
+  );
+  add(
+    "初始化保护",
+    hasSetupToken ? "ok" : "info",
+    hasSetupToken
+      ? "SETUP_TOKEN 已设置，首次初始化需携带初始化码"
+      : "未设置 SETUP_TOKEN：首次初始化前请尽快完成初始化，防止被他人抢先认领"
+  );
   add(
     "外层 WARP 设备",
     warp && warp.privateKey ? "ok" : "fail",
@@ -71,10 +94,19 @@ export async function runDiagnose(env, { host } = {}) {
       warpInner && warpInner.privateKey ? `${warpInner.ipv4 || "-"} · 已就绪` : "未注册内层 WARP，订阅里会跳过 MasqueOverMasque 节点"
     );
   }
+
+  // 配置缓存：优先使用 state 里记录的大小，避免为了判空把整份 YAML 读进内存
+  let cfgInfo = { ok: false, size: 0 };
+  if (state && typeof state.configSize === "number") {
+    cfgInfo = { ok: true, size: state.configSize };
+  } else {
+    const legacyCfg = await env.KV.get(K_CFG);
+    cfgInfo = { ok: !!legacyCfg, size: legacyCfg ? legacyCfg.length : 0 };
+  }
   add(
     "订阅配置缓存",
-    cfg ? "ok" : "warn",
-    cfg ? `${(cfg.length / 1024).toFixed(0)} KB · 有效（按需生成，不自动重建）` : "尚未生成，请点「刷新订阅」"
+    cfgInfo.ok ? "ok" : "warn",
+    cfgInfo.ok ? `${(cfgInfo.size / 1024).toFixed(0)} KB · 有效（按需生成，不自动重建）` : "尚未生成，请点「刷新订阅」"
   );
   add(
     "最近重建",
@@ -85,14 +117,38 @@ export async function runDiagnose(env, { host } = {}) {
         ? `成功于 ${state.updatedAt} · ${state.stats?.combos ?? "?"} 组合节点`
         : "暂无记录"
   );
+
+  const landingsOk = !!(landings && Array.isArray(landings.landings) && landings.landings.length);
+  const fetchedMs = Date.parse((landings && landings.fetchedAt) || "");
+  const stale = landingsOk && Number.isFinite(fetchedMs) && Date.now() - fetchedMs > LANDINGS_STALE_MS;
   add(
     "Opera 落地缓存",
-    landings && Array.isArray(landings.landings) && landings.landings.length ? (state && state.operaCached ? "warn" : "ok") : "warn",
-    landings && Array.isArray(landings.landings) && landings.landings.length
-      ? `${landings.landings.length} 个落地 · 抓取于 ${String(landings.fetchedAt || "").slice(0, 16).replace("T", " ")}`
+    landingsOk ? (state?.operaRefreshFailed || stale ? "warn" : "ok") : "warn",
+    landingsOk
+      ? `${landings.landings.length} 个落地 · 抓取于 ${String(landings.fetchedAt || "").slice(0, 16).replace("T", " ")}` +
+        (state?.operaRefreshFailed ? " · 最近一次刷新失败，当前沿用缓存" : stale ? " · 已超过 7 天，建议刷新订阅" : "")
       : "还没有落地缓存：刷新订阅时会注册 Opera 临时账号并抓取"
   );
-  add("附加 Token", "ok", `已启用 ${Array.isArray(tokens) ? tokens.length : 0} 个（上限 20）`);
+
+  if (origin) {
+    const siteOk = settings.siteOrigin === origin;
+    add(
+      "站点地址",
+      siteOk ? "ok" : "warn",
+      siteOk
+        ? `${origin}（与订阅内 VPNGate 节点源地址一致）`
+        : `当前访问 ${origin}，记录为 ${settings.siteOrigin || "未记录"}；下次拉取订阅会自动重建一次以更新节点源地址`
+    );
+  }
+
+  const tokenList = Array.isArray(tokens) ? tokens : [];
+  const expired = tokenList.filter((t) => t && t.expiresAt && Date.parse(t.expiresAt) < Date.now()).length;
+  add(
+    "附加 Token",
+    expired ? "warn" : "ok",
+    `已启用 ${tokenList.length} 个（上限 20）${expired ? ` · 其中 ${expired} 个已过期` : ""} · 主令牌${settings.tokenNeverExpire ? "永不过期" : "7 天有效期"}`
+  );
+
   if (settings.mode === "mom" && settings.vgEnabled) {
     add(
       "VPNGate 节点源",

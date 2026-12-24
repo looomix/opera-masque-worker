@@ -17,8 +17,10 @@ export class FakeKV {
   async delete(key) {
     this.map.delete(key);
   }
-  async list() {
-    return { keys: [...this.map.keys()].map((name) => ({ name })), list_complete: true };
+  async list(opts = {}) {
+    const prefix = opts && opts.prefix ? String(opts.prefix) : "";
+    const names = [...this.map.keys()].filter((k) => k.startsWith(prefix));
+    return { keys: names.map((name) => ({ name })), list_complete: true };
   }
 }
 

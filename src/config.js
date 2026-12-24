@@ -1,7 +1,7 @@
 // 订阅生成核心：MASQUE 节点 × Opera 落地组合 + Masque Over Masque + 分规则集 + 策略组
 import { AI_DOMAINS, GH_DOMAINS } from "./domains.js";
-import { DEFAULT_SNI, OFFICIAL_SNI, normalizeSni } from "./sni.js";
-import { VPNGATE_COUNTRY_META } from "./vpngate.js";
+import { DEFAULT_SNI, normalizeSni } from "./sni.js";
+import { VG_ALLOWED_COUNTRIES } from "./vpngate.js";
 
 export const V4 = ["162.159.198.1", "162.159.198.2", "162.159.199.1", "162.159.199.2"];
 export const V6 = ["2606:4700:103::1", "2606:4700:103::2", "2606:4700:104::1", "2606:4700:104::2"];
@@ -173,23 +173,8 @@ export function buildRules(opts = {}) {
   const rules = [];
   const warnings = [];
 
-  const pushProv = (name, { behavior, format, url, ext }) => {
-    prov.push(`  ${name}:
-    type: http
-    behavior: ${behavior}
-    format: ${format}
-    interval: 86400
-    url: ${mirrorUrl(url, source, prefix)}
-    path: ./ruleset/${name}.${ext}`);
-    rules.push(`  - RULE-SET,${name},${groupOf(name)}`);
-  };
-  // 规则与策略组对应关系直接用闭包表，避免名字里带 ! 等字符时解析失败
-  const groupMap = new Map();
-  const groupOf = (name) => groupMap.get(name);
-
   if (mode === "mrs") {
     if (adblock) {
-      groupMap.set("Anti-AD", G.BLOCK);
       prov.push(`  Anti-AD:
     type: http
     behavior: domain
@@ -200,7 +185,6 @@ export function buildRules(opts = {}) {
       rules.push(`  - RULE-SET,Anti-AD,${G.BLOCK}`);
     }
     for (const m of MRS_ITEMS) {
-      groupMap.set(m.name, m.g);
       prov.push(`  ${m.name}:
     type: http
     behavior: domain
@@ -217,7 +201,6 @@ export function buildRules(opts = {}) {
       if (mode === "lite" && !r.lite) continue;
       const pn = r.name === "Anti-AD" ? "Anti-AD" : `rule${String(idx).padStart(2, "0")}`;
       idx++;
-      groupMap.set(pn, r.g);
       prov.push(`  ${pn}:
     type: http
     behavior: ${r.behavior || "classical"}
@@ -311,8 +294,8 @@ ${dnsBlock(ipv6)}`;
 }
 
 export function masqueNode(name, ip, port, priv, pub, v4, v6, sni, transport = {}, dialerProxy = null) {
-  const srv = ip.includes(":") ? `"${ip}"` : ip;
-  const extra = sni ? `\n    sni: ${sni}` : "";
+  const srv = ip.includes(":") ? yq(ip) : ip;
+  const extra = sni ? `\n    sni: ${yq(sni)}` : "";
   const cc = transport.cc || "bbr3";
   const outerCc = transport.outerCc || "";
   const bbrProfile = transport.bbrProfile || "aggressive";
@@ -330,8 +313,8 @@ export function masqueNode(name, ip, port, priv, pub, v4, v6, sni, transport = {
     port: ${port}${extra}
     private-key: ${yq(priv)}
     public-key: ${yq(pub)}
-    ip: ${v4}
-    ipv6: ${v6}
+    ip: ${yq(String(v4 ?? ""))}
+    ipv6: ${yq(String(v6 ?? ""))}
     mtu: ${mtu}
     udp: ${udp}
     ip-stack:
@@ -342,7 +325,6 @@ export function masqueNode(name, ip, port, priv, pub, v4, v6, sni, transport = {
 }
 
 export function buildEntries(warp, sni, transport = {}, warpInner = null) {
-  const { privateKey: priv, peerPublicKey: pub, ipv4: v4, ipv6: v6 } = warp;
   const useSni = normalizeSni(sni) || DEFAULT_SNI;
   const entries = [];
   const proxies = [];
@@ -378,7 +360,9 @@ export function buildEntries(warp, sni, transport = {}, warpInner = null) {
 function buildVgProviderBlock(vg) {
   if (!vg.enabled) return "";
   const params = new URLSearchParams();
-  if (vg.countries && vg.countries.length) params.set("countries", vg.countries.join(","));
+  // 传入 countries 数组时总是写入参数（哪怕为空数组）：空数组表示「未选任何国家」，节点源应为空，
+  // 而不是退化为不带 countries 参数、返回全部国家。
+  if (vg.countries && Array.isArray(vg.countries)) params.set("countries", vg.countries.join(","));
   params.set("residential", vg.residential ? "1" : "0");
   params.set("limit", String(vg.limit || 15));
   if (vg.token) params.set("token", vg.token);
@@ -427,14 +411,32 @@ export function buildConfig({ warp, warpInner = null, opera, sni, transport = {}
   const mode = opts.mode === "warp" ? "warp" : "mom";
   const { entries, proxies, momEntries, sni: useSni } = buildEntries(warp, sni, transport, mode === "mom" ? warpInner : null);
 
+  // 落地字段来自外部接口：先校验/归一化再写入 YAML，避免异常字符串破坏配置
+  const isIp = (v) => /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(v) || (/^[0-9a-fA-F:]{2,45}$/.test(v) && v.includes(":"));
+  const landings = (Array.isArray(opera?.landings) ? opera.landings : [])
+    .map((l) => {
+      if (!l || typeof l !== "object") return null;
+      const ip = String(l.ip || "").trim();
+      const host = normalizeSni(l.host);
+      const port = Number(l.port);
+      if (!isIp(ip) || !host) return null;
+      return {
+        ip,
+        host,
+        port: Number.isInteger(port) && port > 0 && port < 65536 ? port : 443,
+        loc: Object.prototype.hasOwnProperty.call(LOC_EMOJI, l.loc) ? l.loc : "其他",
+        tag: String(l.tag || "落地").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 20) || "落地"
+      };
+    })
+    .filter(Boolean);
   const byLoc = {};
   const comboNodes = [];
-  for (const land of opera.landings) {
+  for (const land of landings) {
     for (const ent of entries) {
       const name = pretty ? `${LOC_EMOJI[land.loc] || "🌐"} ${land.tag}@${ent}` : `${land.tag}@${ent}`;
       (byLoc[land.loc] ||= []).push(name);
       comboNodes.push(
-        `  - {name: ${yq(name)}, type: http, server: ${land.ip}, port: ${land.port}, username: ${yq(opera.username)}, password: ${yq(opera.password)}, tls: true, sni: ${land.host}, skip-cert-verify: false, dialer-proxy: ${yq(ent)}}`
+        `  - {name: ${yq(name)}, type: http, server: ${yq(land.ip)}, port: ${land.port}, username: ${yq(opera.username)}, password: ${yq(opera.password)}, tls: true, sni: ${yq(land.host)}, skip-cert-verify: false, dialer-proxy: ${yq(ent)}}`
       );
     }
   }
@@ -454,6 +456,7 @@ export function buildConfig({ warp, warpInner = null, opera, sni, transport = {}
 
   const { prov, rules, warnings } = buildRules(opts);
   if (vgOn && !opts.origin) warnings.push("未记录站点地址，VPNGate 节点源使用相对路径，请在管理页点一次刷新");
+  if (vgOn && Array.isArray(opts.vgCountries) && opts.vgCountries.length === 0) warnings.push("未选择任何 VPNGate 国家/地区，VPNGate 节点源将为空");
 
   const groups = [];
   groups.push(gm(G.SELECT, "select", [G.AUTO, ...picks, G.FALLBACK], gi));
@@ -509,7 +512,7 @@ export function buildConfig({ warp, warpInner = null, opera, sni, transport = {}
 #   ${locNames.join(" / ") || "亚洲/欧洲/美洲线路"}   本机 -> 外层 MASQUE -> Opera 落地 -> 目标
 #   WARP直连                         本机 -> 外层 MASQUE -> 目标
 ${hasMom ? "#   MasqueOverMasque                 本机 -> WARP直连 -> 内层 MASQUE -> 目标（尝试境外 IP）\n" : ""}${vgOn ? "#   VPNGate家宽                      由 proxy-providers 拉取 /api/vpngate（家宽 OpenVPN）\n" : ""}#
-# 接入点 ${entries.length} x 落地 ${opera.landings.length} = 组合 ${combos}
+# 接入点 ${entries.length} x 落地 ${landings.length} = 组合 ${combos}
 # MoM 节点 ${momEntries.length} · VPNGate ${vgOn ? "已启用" : "未启用"}
 # 需要 mihomo Alpha（masque + dialer-proxy）；VPNGate 需 mihomo ≥ 1.19.25（openvpn）
 
@@ -535,7 +538,7 @@ ${rules}
     warnings,
     stats: {
       entries: entries.length,
-      landings: opera.landings.length,
+      landings: landings.length,
       combos,
       momEntries: momEntries.length,
       vgEnabled: vgOn,
@@ -544,9 +547,11 @@ ${rules}
   };
 }
 
-/** Shadowrocket 的 masque:// 链接（不支持 dialer-proxy，只给外层 WARP 直连） */
-export function buildShadowrocketLinks(warp) {
+/** Shadowrocket 的 masque:// 链接（不支持 dialer-proxy，只给外层 WARP 直连；附带 SNI / MTU 设置） */
+export function buildShadowrocketLinks(warp, { sni = "", transport = {} } = {}) {
   const encUri = (v) => encodeURIComponent(String(v ?? "")).replace(/%2C/g, ",");
+  const cfgSni = normalizeSni(sni) || "";
+  const cfgMtu = Number(transport && transport.mtu) || 0;
   const lines = [];
   for (const ip of [...V4, ...V6]) {
     for (const port of PORTS) {
@@ -562,8 +567,10 @@ export function buildShadowrocketLinks(warp) {
         "udp=1",
         "cc=",
         "flag=CDN"
-      ].join("&");
-      lines.push(`masque://${host}:${port}?${params}#${encUri(name)}`);
+      ];
+      if (cfgSni) params.push(`sni=${encUri(cfgSni)}`);
+      if (cfgMtu) params.push(`mtu=${cfgMtu}`);
+      lines.push(`masque://${host}:${port}?${params.join("&")}#${encUri(name)}`);
     }
   }
   return lines.join("\n") + "\n";
@@ -580,13 +587,10 @@ export function buildUsqueConfig(warp, { sni } = {}) {
   };
 }
 
+/** 允许在设置页勾选的 VPNGate 国家列表（唯一来源：vpngate.js 的 VG_ALLOWED_COUNTRIES） */
+export const VG_COUNTRY_KEYS = VG_ALLOWED_COUNTRIES;
+
 /** 构建 VPNGate 查询参数使用的国家列表 */
 export function vgCountriesFromSettings(s) {
-  const codes = ["JP", "KR", "US", "TW", "HK", "SG", "DE", "GB"];
-  const out = [];
-  for (const c of codes) if (s[`vg${c}`] !== false) out.push(c);
-  return out;
+  return VG_COUNTRY_KEYS.filter((c) => s[`vg${c}`] !== false);
 }
-
-export const VG_COUNTRY_KEYS = ["JP", "KR", "US", "TW", "HK", "SG", "DE", "GB"];
-export { VPNGATE_COUNTRY_META, OFFICIAL_SNI };

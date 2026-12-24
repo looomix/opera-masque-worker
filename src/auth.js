@@ -1,5 +1,6 @@
 // 认证、Token、Cookie、登录限速
-import { b64, b64utf8, randHex, safeEqual } from "./util.js";
+import { b64, randHex, safeEqual } from "./util.js";
+import { K_TOKENS, K_TOKEN_EXP } from "./keys.js";
 
 const ITER = 1e5;
 const TTL_MS = 7 * 24 * 3600 * 1e3;
@@ -56,6 +57,25 @@ export async function signToken(cred, neverExpire = true) {
   return `${exp}.${await hmac(cred.hash, String(exp))}`;
 }
 
+/**
+ * 默认令牌（用于概览/订阅链接）：永不过期时固定为 0.<sig>；
+ * 7 天有效期时把过期时间持久化到 KV，刷新面板不会每次都生成新的 exp（到期后才自动轮换）。
+ */
+export async function getDefaultToken(env, cred, neverExpire = true) {
+  if (neverExpire) return `0.${await hmac(cred.hash, "0")}`;
+  const now = Date.now();
+  let exp = Number(await env.KV.get(K_TOKEN_EXP));
+  if (!Number.isFinite(exp) || exp <= now || exp > now + TTL_MS + 60e3) {
+    exp = now + TTL_MS;
+    await env.KV.put(K_TOKEN_EXP, String(exp), { expirationTtl: Math.ceil(TTL_MS / 1000) + 60 });
+  }
+  return `${exp}.${await hmac(cred.hash, String(exp))}`;
+}
+
+export async function clearDefaultTokenExpiry(env) {
+  await env.KV.delete(K_TOKEN_EXP);
+}
+
 export async function verifyToken(cred, token, neverExpire = true) {
   if (!cred || !cred.hash || !token || !token.includes(".")) return false;
   const i = token.lastIndexOf(".");
@@ -73,7 +93,7 @@ export async function verifyToken(cred, token, neverExpire = true) {
 // 单条 token 格式：t<id>.<exp>.<sig>；sig = HMAC(cred.hash, "tok:<id>:<exp>")
 // 记录存在 KV auth:tokens 数组里，吊销 = 从数组移除（或标记 revoked）
 export async function listTokens(env) {
-  const raw = (await env.KV.get("auth:tokens", "json")) || [];
+  const raw = (await env.KV.get(K_TOKENS, "json")) || [];
   return Array.isArray(raw) ? raw : [];
 }
 
@@ -92,7 +112,7 @@ export async function createToken(env, cred, { name = "", days = 0, note = "" } 
     lastUsedAt: null
   };
   tokens.unshift(rec);
-  await env.KV.put("auth:tokens", JSON.stringify(tokens));
+  await env.KV.put(K_TOKENS, JSON.stringify(tokens));
   return { record: rec, token: `t${id}.${exp}.${sig}` };
 }
 
@@ -120,18 +140,21 @@ export async function revokeToken(env, id) {
   const tokens = await listTokens(env);
   const next = tokens.filter((t) => t.id !== id);
   if (next.length === tokens.length) return false;
-  await env.KV.put("auth:tokens", JSON.stringify(next));
+  await env.KV.put(K_TOKENS, JSON.stringify(next));
   return true;
 }
+
+const TOUCH_THROTTLE_MS = 10 * 60 * 1000;
 
 export async function touchToken(env, id) {
   const tokens = await listTokens(env);
   const rec = tokens.find((t) => t.id === id);
   if (!rec) return;
   const last = rec.lastUsedAt ? Date.parse(rec.lastUsedAt) : 0;
-  if (Date.now() - last < 10 * 60 * 1000) return; // 10 分钟内不重复写 KV，省写入额度
+  // 仅在距上次记录超过 10 分钟时写 KV（拉取订阅路径唯一的可选写操作），省写入额度
+  if (Date.now() - last < TOUCH_THROTTLE_MS) return;
   rec.lastUsedAt = new Date().toISOString();
-  await env.KV.put("auth:tokens", JSON.stringify(tokens));
+  await env.KV.put(K_TOKENS, JSON.stringify(tokens));
 }
 
 export function readCookie(req, name) {
@@ -144,6 +167,7 @@ export function readCookie(req, name) {
 }
 
 // ---------- 登录限速：内存 + KV 双层（KV 读改写非原子，内存层挡住同 isolate 的并发） ----------
+// 注意：多机房并发下 KV 计数仍可能被部分绕过；免费版可接受，如需更强限制可配合 Cloudflare Rate Limiting。
 const memLimit = new Map();
 const MAX_FAIL = 8;
 const WINDOW_MS = 15 * 60 * 1000;
@@ -181,13 +205,11 @@ export function normalizePath(p) {
   return clean;
 }
 
-export { b64utf8 };
-
 // ---------- 访问密码（可选环境变量 ACCESS_PASSWORD）：保护整个站点 + 订阅链接 ----------
 // 设置后：所有页面/API/订阅链接都需要先通过访问密码；
-//   - 面板：/gate 输入访问密码 → 写入 30 天有效的 om_gate Cookie
+//   - 面板：/gate 输入访问密码 → 写入 30 天有效的 gate Cookie
 //   - 订阅链接：?pw=<访问密码>（面板生成的链接会自动带上）或请求头 x-access-password
-export const GATE_COOKIE = "om_gate";
+export const GATE_COOKIE = "__Host-om_gate";
 
 export function accessPassword(env) {
   return String((env && env.ACCESS_PASSWORD) || "").trim();

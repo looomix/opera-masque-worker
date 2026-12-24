@@ -1,5 +1,5 @@
 // 事件通知：Telegram Bot / 通用 Webhook（失败静默，不影响主流程）
-import { fetchWithTimeout } from "./util.js";
+import { VERSION, fetchWithTimeout } from "./util.js";
 
 export async function sendNotify(settings, event, text) {
   const tasks = [];
@@ -17,7 +17,7 @@ export async function sendNotify(settings, event, text) {
     tasks.push(
       fetchWithTimeout(settings.webhookUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "User-Agent": "OperaMasque-Worker/2" },
+        headers: { "Content-Type": "application/json", "User-Agent": `OperaMasque-Worker/${VERSION}` },
         body: JSON.stringify({ event, text, time: ts })
       }, 8000).catch(() => null)
     );

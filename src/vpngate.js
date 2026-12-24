@@ -1,11 +1,14 @@
 // VPNGate 家宽 OpenVPN 节点源：抓取 CSV → 解析 → 输出 Clash proxy-provider YAML
-// 访问受保护：必须在 URL 中带 settings.vgToken；响应缓存 5 分钟，避免每次请求都打 VPNGate
-import { fetchWithTimeout } from "./util.js";
+// 访问受保护：必须在 URL 中带 settings.vgToken；原始 CSV 与生成结果均缓存 5 分钟，避免每次请求都打 VPNGate
+import { VERSION, fetchWithTimeout } from "./util.js";
 
 const VPNGATE_API_URLS = [
   "https://www.vpngate.net/api/iphone/",
   "https://cdn.jsdelivr.net/gh/GeorgeXie2333/vpngate-list-mirror@latest/data/vpngate.csv"
 ];
+
+// 允许的查询国家码白名单（设置页与 vgCountriesFromSettings 的唯一来源），避免任意字符串制造无限缓存键
+export const VG_ALLOWED_COUNTRIES = ["JP", "KR", "US", "TW", "HK", "SG", "DE", "GB"];
 
 export const VPNGATE_COUNTRY_META = {
   JP: "日本",
@@ -137,7 +140,7 @@ export async function fetchVpngateRaw() {
   for (const url of VPNGATE_API_URLS) {
     try {
       const resp = await fetchWithTimeout(url, {
-        headers: { "User-Agent": "Mozilla/5.0 (compatible; OperaMasque-Worker/2)", Accept: "text/plain,*/*" }
+        headers: { "User-Agent": `Mozilla/5.0 (compatible; OperaMasque-Worker/${VERSION})`, Accept: "text/plain,*/*" }
       }, 20000);
       if (!resp.ok) {
         lastErr = new Error(`HTTP ${resp.status} from ${url}`);
@@ -157,17 +160,19 @@ export async function fetchVpngateRaw() {
 }
 
 export function buildVpngateClashYaml(nodes, { countries, residentialOnly, limit }) {
+  // countries 语义：null / undefined = 不过滤（全部国家）；Set（即便为空）= 仅保留集合内国家
   const filtered = nodes.filter((n) => {
-    if (countries && countries.size && !countries.has(n.countryCode)) return false;
+    if (countries && !countries.has(n.countryCode)) return false;
     if (residentialOnly && n.isDc) return false;
     return true;
   });
   filtered.sort((a, b) => b.speed - a.speed || a.ping - b.ping);
+  const perCountryLimit = Math.max(1, Math.min(30, Number(limit) || 8));
   const perCountryCount = new Map();
   const selected = [];
   for (const n of filtered) {
     const c = perCountryCount.get(n.countryCode) || 0;
-    if (c >= limit) continue;
+    if (c >= perCountryLimit) continue;
     perCountryCount.set(n.countryCode, c + 1);
     selected.push(n);
   }
@@ -202,24 +207,30 @@ export function buildVpngateClashYaml(nodes, { countries, residentialOnly, limit
 }
 
 export function parseVpngateQuery(url) {
+  // 区分「未带 countries 参数」= 不过滤（null）与「显式 countries=（空串）或全部非法」= 空集合（0 节点）
+  const hasCountries = url.searchParams.has("countries");
   const countriesRaw = String(url.searchParams.get("countries") || "").trim();
   const residentialOnly = !["0", "false", "no"].includes(String(url.searchParams.get("residential") || "1").toLowerCase());
   const limit = Math.max(1, Math.min(30, Number(url.searchParams.get("limit") || 8) || 8));
-  const countries = new Set(
-    countriesRaw
-      ? countriesRaw.split(/[,|+\s]+/).map((x) => x.trim().toUpperCase()).filter(Boolean)
-      : []
-  );
+  const allowed = new Set(VG_ALLOWED_COUNTRIES);
+  const countries = hasCountries
+    ? new Set(
+        (countriesRaw
+          ? countriesRaw.split(/[,|+\s]+/).map((x) => x.trim().toUpperCase()).filter((x) => allowed.has(x))
+          : [])
+      )
+    : null;
   return { countries, residentialOnly, limit };
 }
 
 export async function handleVpngateRequest(request, ctx) {
   const url = new URL(request.url);
   const opts = parseVpngateQuery(url);
-  const cacheKey = new URL("https://vgcache.internal/v1");
-  cacheKey.searchParams.set("countries", [...opts.countries].sort().join(","));
-  cacheKey.searchParams.set("residential", opts.residentialOnly ? "1" : "0");
-  cacheKey.searchParams.set("limit", String(opts.limit));
+  const yamlKey = new URL("https://vgcache.internal/v2/yaml");
+  yamlKey.searchParams.set("countries", opts.countries === null ? "*" : [...opts.countries].sort().join(","));
+  yamlKey.searchParams.set("residential", opts.residentialOnly ? "1" : "0");
+  yamlKey.searchParams.set("limit", String(opts.limit));
+  const rawKey = "https://vgcache.internal/v2/raw";
 
   let cache = null;
   try {
@@ -228,11 +239,26 @@ export async function handleVpngateRequest(request, ctx) {
     cache = null;
   }
   if (cache) {
-    const hit = await cache.match(cacheKey.toString());
+    const hit = await cache.match(yamlKey.toString());
     if (hit) return new Response(hit.body, { status: hit.status, headers: hit.headers });
   }
   try {
-    const raw = await fetchVpngateRaw();
+    let raw = null;
+    if (cache) {
+      const rawHit = await cache.match(rawKey);
+      if (rawHit) raw = await rawHit.text();
+    }
+    if (!raw) {
+      raw = await fetchVpngateRaw();
+      if (cache) {
+        const rawRes = new Response(raw, {
+          status: 200,
+          headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=300" }
+        });
+        const p = cache.put(rawKey, rawRes).catch(() => {});
+        if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
+      }
+    }
     const nodes = parseVpngateCsv(raw);
     const yaml = buildVpngateClashYaml(nodes, opts);
     const res = new Response(yaml, {
@@ -245,8 +271,8 @@ export async function handleVpngateRequest(request, ctx) {
       }
     });
     if (cache) {
-      const p = cache.put(cacheKey.toString(), res.clone());
-      if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p.catch(() => {}));
+      const p = cache.put(yamlKey.toString(), res.clone()).catch(() => {});
+      if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
     }
     return res;
   } catch (e) {

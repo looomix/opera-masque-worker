@@ -72,7 +72,7 @@
   async function api(path, opts) {
     var r = await fetch(path, opts || {});
     var j = await r.json().catch(function () { return { ok: false, error: "HTTP " + r.status }; });
-    if (r.status === 401 && path !== "/login" && path !== "/gate" && path !== "/api/setup") {
+    if (r.status === 401 && path !== "/login" && path !== "/gate" && path !== "/api/setup" && path !== "/api/password") {
       location.href = "/";
       throw new Error("登录已失效，请重新登录");
     }
@@ -140,7 +140,7 @@
       var btn = f.querySelector("button[type=submit]");
       btn.disabled = true;
       try {
-        if (mode === "setup") await post("/api/setup", { password: pw });
+        if (mode === "setup") await post("/api/setup", { password: pw, setupToken: f.setupToken ? f.setupToken.value : "" });
         else if (mode === "gate") await post("/gate", { password: pw });
         else await post("/login", { password: pw });
         location.href = "/";
@@ -233,6 +233,18 @@
     if (d.lastError) {
       html += '<div class="card alert"><div class="alert-line">' + I.alert + '<div><b>最近一次重建失败</b>（' + esc(fmtFull(d.lastError.at)) + '，' + esc(d.lastError.trigger || "manual") + '）<div style="margin-top:2px">' + esc(d.lastError.message) + '</div></div></div></div>';
     }
+    var warnList = [];
+    if (st && st.warnings && st.warnings.length) warnList = warnList.concat(st.warnings);
+    if (st && st.landingsFetchedAt) {
+      var lAge = Date.now() - Date.parse(st.landingsFetchedAt);
+      if (lAge > 7 * 86400000 && warnList.join(" ").indexOf("超过 7 天") < 0) {
+        warnList.push("Opera 落地缓存抓取于 " + fmtFull(st.landingsFetchedAt) + "，已超过 7 天，建议点「刷新订阅」更新");
+      }
+    }
+    if (warnList.length) {
+      html += '<div class="card alert"><div class="alert-line">' + I.alert + '<div><b>重建提示</b><div style="margin-top:2px">' +
+        warnList.map(function (w) { return "<div>" + esc(w) + "</div>"; }).join("") + "</div></div></div></div>";
+    }
 
     var combos = st ? st.stats.combos : null;
     var momN = st ? st.stats.momEntries : null;
@@ -279,7 +291,8 @@
       '<div class="linkbox"><input class="input" id="subLink" readonly value="' + esc(link) + '">' +
       '<button class="btn primary" data-a="copy" data-v="' + f + '">' + I.copy + '复制</button>' +
       '<button class="btn" data-a="dl" data-v="' + f + '">' + I.download + '下载</button>' +
-      '<button class="btn" data-a="qr">' + I.qr + '二维码</button></div>' +
+      '<button class="btn" data-a="qr">' + I.qr + '二维码</button>' +
+      (f === "clash" ? '<button class="btn" data-a="copyImport">' + I.copy + '复制导入命令</button>' : "") + '</div>' +
       '<div class="seg" style="margin-top:12px;display:none" id="fmtMobile">' + Object.keys(FORMATS).map(function (k) {
         return '<button type="button" data-a="fmt" data-v="' + k + '" class="' + (k === f ? "on" : "") + '">' + esc(FORMATS[k].t) + "</button>";
       }).join("") + "</div>" +
@@ -294,7 +307,7 @@
         '<div class="linkbox" style="margin-top:8px"><input class="input" id="newTokInput" readonly value="' + esc(S.ui.newToken.link) + '"><button class="btn primary sm" data-a="copyNewToken">' + I.copy + '复制</button></div>' +
         '<div class="hint" style="margin-top:6px">只显示这一次，关闭后无法再次查看。</div></div>';
     }
-    html += '<div class="list-item"><div><div class="li-t">主令牌 <span class="badge">默认</span></div><div class="li-d">随密码创建 · ' + (stt.tokenNeverExpire ? "永不过期" : "有效期 7 天，过期后自动换新") + " · 当前登录与服务端共享</div></div></div>";
+    html += '<div class="list-item"><div><div class="li-t">主令牌 <span class="badge">默认</span></div><div class="li-d">随密码创建 · ' + (stt.tokenNeverExpire ? "永不过期" : "有效期 7 天，到期后自动轮换新链接") + " · 用于当前登录与订阅链接</div></div></div>";
     toks.forEach(function (t) {
       html += '<div class="list-item"><div><div class="li-t">' + esc(t.name) + '</div><div class="li-d">创建 ' + esc(fmtFull(t.createdAt)) + " · " + (t.expiresAt ? "到期 " + esc(fmtFull(t.expiresAt)) : "永不过期") + " · " + (t.lastUsedAt ? "最近使用 " + esc(rel(t.lastUsedAt)) : "尚未使用") + (t.note ? " · " + esc(t.note) : "") + '</div></div>' +
         '<div class="row-r"><button class="btn sm danger" data-a="revokeToken" data-id="' + esc(t.id) + '" data-name="' + esc(t.name) + '">吊销</button></div></div>';
@@ -302,12 +315,19 @@
     html += '<form data-form="token" class="form-grid" style="margin-top:16px">' +
       '<div class="field"><label for="tokName">名称</label><input class="input" id="tokName" name="name" maxlength="40" placeholder="例如：书房电脑"></div>' +
       '<div class="field"><label for="tokDays">有效期（天，留空为永久）</label><input class="input" id="tokDays" name="days" type="number" min="1" max="3650" placeholder="永不过期"></div>' +
+      '<div class="field full"><label for="tokNote">备注（可选）</label><input class="input" id="tokNote" name="note" maxlength="120" placeholder="例如：放在书房路由器上"></div>' +
       '<div class="full btn-row"><button class="btn" type="submit">' + I.plus + "创建 Token</button></div></form></div>";
 
     // 订阅路径
     html += '<div class="card"><div class="card-h"><div><div class="card-t">订阅路径</div><div class="card-d">当前：<code class="mono">/' + esc(stt.subPath) + '</code>。修改后旧链接立即失效（Token 不变）。</div></div></div>' +
       '<form data-form="sub" class="linkbox"><input class="input mono" name="subPath" value="' + esc(stt.subPath) + '" maxlength="64" pattern="[A-Za-z0-9_\-]{1,64}" required>' +
       '<button class="btn" type="submit">保存</button></form></div>';
+    // 订阅信息（subscription-userinfo 响应头）
+    html += '<div class="card"><div class="card-h"><div><div class="card-t">订阅信息</div><div class="card-d">可选：写入 Clash 兼容的 <code class="mono">subscription-userinfo</code> 响应头（客户端显示流量与到期时间）。</div></div></div>' +
+      '<form data-form="subinfo" class="form-grid">' +
+      '<div class="field"><label for="quotaGB">总流量（GB，0 为不显示）</label><input class="input" id="quotaGB" name="quotaGB" type="number" min="0" max="100000" value="' + esc(stt.quotaGB) + '"></div>' +
+      '<div class="field"><label for="expireDate">到期日期</label><input class="input" id="expireDate" name="expireDate" type="date" value="' + esc(stt.expireDate || "") + '"></div>' +
+      '<div class="full btn-row"><button class="btn" type="submit">保存订阅信息</button></div></form></div>';
     return html;
   }
 
@@ -352,7 +372,7 @@
       '<div class="btn-row" style="margin-top:14px"><button class="btn" type="submit">保存传输设置</button></div></form></div>';
 
     // 分流规则
-    html += '<div class="card"><div class="card-h"><div><div class="card-t">分流与规则集</div><div class="card-d">完整档 = 原项目 27 个规则集；精简档保留常用 21 个；MRS 档改用 MetaCubeX 官方二进制规则集，加载更快。</div></div></div>' +
+    html += '<div class="card"><div class="card-h"><div><div class="card-t">分流与规则集</div><div class="card-d">完整档 = 原项目 27 个规则集；精简档保留常用 18 个；MRS 档改用 MetaCubeX 官方二进制规则集，加载更快。</div></div></div>' +
       '<form data-form="routing">' +
       '<div class="row"><div><div class="row-t">规则集档位</div><div class="row-d">MRS 仅支持 domain 规则集，其余走 GeoIP / 内联规则。</div></div><div class="row-r">' + segGroup("rulesetMode", stt.rulesetMode, [["full", "完整"], ["lite", "精简"], ["mrs", "MRS"]]) + "</div></div>" +
       switchRow("广告拦截", "关闭后移除 Anti-AD、BanProgramAD、adobe、IDM 等净化规则集。", "adblock", stt.adblock) +
@@ -369,7 +389,8 @@
 
     // VPNGate
     if (stt.mode === "mom") {
-      html += '<div class="card"><div class="card-h"><div><div class="card-t">VPNGate 家宽节点源</div><div class="card-d">订阅里的 proxy-provider 会带内部 Token 请求 <code class="mono">/api/vpngate</code>，响应缓存 5 分钟。limit 为「每个国家」的节点上限。</div></div></div>' +
+      html += '<div class="card"><div class="card-h"><div><div class="card-t">VPNGate 家宽节点源</div><div class="card-d">订阅里的 proxy-provider 会带内部 Token 请求 <code class="mono">/api/vpngate</code>，原始 CSV 与结果均缓存 5 分钟。limit 为「每个国家」的节点上限。</div></div>' +
+        '<button class="btn sm" type="button" data-a="rotateVgToken">轮换内部 Token</button></div>' +
         '<form data-form="vpngate">' +
         switchRow("启用 VPNGate 家宽分组", "关闭后订阅中不再包含 🏠 VPNGate家宽 与 proxy-provider。", "vgEnabled", stt.vgEnabled) +
         switchRow("通过 WARP 直连拉取 / 拨号", "开启后 provider 的 proxy / dialer-proxy 指向 WARP直连，避免直连 OpenVPN 暴露本机 IP。", "vgUseWarp", stt.vgUseWarp) +
@@ -390,9 +411,8 @@
     var html = '<div class="page-head"><div><h1>设置</h1><div class="sub">安全、诊断、通知、用量与备份</div></div></div>';
 
     // 安全
-    var strength = "";
     html += '<div class="card"><div class="card-h"><div><div class="card-t">安全</div><div class="card-d">修改密码会让所有订阅 Token 立即失效，并需要重新登录。</div></div></div>' +
-      '<div class="row"><div><div class="row-t">主令牌永不过期</div><div class="row-d">关闭后主令牌 7 天过期，客户端需重新导入新链接；已有附加 Token 不受影响。</div></div><div class="row-r"><input class="switch" type="checkbox" data-a="toggleNever"' + (stt.tokenNeverExpire ? " checked" : "") + "></div></div>" +
+      '<div class="row"><div><div class="row-t">主令牌永不过期</div><div class="row-d">关闭后主令牌 7 天过期，到期后自动轮换新链接；切换为关闭时原永久链接立即失效，需要重新导入新链接。已有附加 Token 不受影响。</div></div><div class="row-r"><input class="switch" type="checkbox" data-a="toggleNever"' + (stt.tokenNeverExpire ? " checked" : "") + "></div></div>" +
       '<form data-form="password" class="form-grid" style="margin-top:12px">' +
       '<div class="field full"><label for="pwCur">当前密码</label><input class="input" id="pwCur" name="current" type="password" autocomplete="current-password" required></div>' +
       '<div class="field"><label for="pwNext">新密码（至少 8 位）</label><input class="input" id="pwNext" name="next" type="password" autocomplete="new-password" minlength="8" required></div>' +
@@ -410,12 +430,15 @@
     }
     html += '<div class="card"><div class="card-h"><div><div class="card-t">诊断</div><div class="card-d">逐项检查运行依赖与面板域名安全状态。</div></div><button class="btn sm" data-a="diagnose">' + I.refresh + '运行诊断</button></div>' + diagHtml + "</div>";
 
-    // 通知
-    html += '<div class="card"><div class="card-h"><div><div class="card-t">通知</div><div class="card-d">重建失败、注册失败、登录被限速时推送。留空即关闭。</div></div></div>' +
+    // 通知（密钥类字段只写不读：留空保持不变，勾选清除才会清空）
+    var sec = d.secretsSet || {};
+    html += '<div class="card"><div class="card-h"><div><div class="card-t">通知</div><div class="card-d">重建失败、注册失败、登录被限速时推送。密钥字段留空表示不修改；需清除请勾选对应「清除」。</div></div></div>' +
       '<form data-form="notify" class="form-grid">' +
-      '<div class="field"><label for="tgToken">Telegram Bot Token</label><input class="input mono" id="tgToken" name="tgToken" type="password" autocomplete="off" value="' + esc(stt.tgToken) + '" placeholder="123456:ABC..."></div>' +
+      '<div class="field"><label for="tgToken">Telegram Bot Token</label><input class="input mono" id="tgToken" name="tgToken" type="password" autocomplete="off" value="" placeholder="' + (sec.tgToken ? "已配置（留空保持不变）" : "123456:ABC...") + '">' +
+      (sec.tgToken ? '<label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" name="clearTgToken"> 清除已保存的 Token</label>' : "") + '</div>' +
       '<div class="field"><label for="tgChat">Telegram Chat ID</label><input class="input mono" id="tgChat" name="tgChat" value="' + esc(stt.tgChat) + '" placeholder="123456789 或 -100..."></div>' +
-      '<div class="field full"><label for="webhookUrl">Webhook URL（HTTPS）</label><input class="input mono" id="webhookUrl" name="webhookUrl" type="password" autocomplete="off" value="' + esc(stt.webhookUrl) + '" placeholder="https://example.com/hook"></div>' +
+      '<div class="field full"><label for="webhookUrl">Webhook URL（HTTPS）</label><input class="input mono" id="webhookUrl" name="webhookUrl" type="password" autocomplete="off" value="" placeholder="' + (sec.webhookUrl ? "已配置（留空保持不变）" : "https://example.com/hook") + '">' +
+      (sec.webhookUrl ? '<label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" name="clearWebhook"> 清除已保存的 Webhook</label>' : "") + '</div>' +
       '<div class="full btn-row"><button class="btn" type="submit">保存通知设置</button><button class="btn ghost" type="button" data-a="testNotify">发送测试</button></div></form></div>';
 
     // 用量
@@ -429,16 +452,17 @@
         return '<div style="margin-top:12px"><div style="display:flex;justify-content:space-between;font-size:13px"><span>' + esc(it.label) + '</span><span class="muted">' + esc(it.value.toLocaleString()) + " / " + esc(it.limit.toLocaleString()) + " · " + pct + '%</span></div><div class="meter ' + cls + '"><i style="width:' + pct + '%"></i></div></div>';
       }).join("");
     }
-    html += '<div class="card"><div class="card-h"><div><div class="card-t">用量统计</div><div class="card-d">调用 Cloudflare GraphQL Analytics API。</div></div><button class="btn sm" data-a="usage">查询用量</button></div>' + usageHtml +
+    html += '<div class="card"><div class="card-h"><div><div class="card-t">用量统计</div><div class="card-d">调用 Cloudflare GraphQL Analytics API。API Token 留空表示不修改。</div></div><button class="btn sm" data-a="usage">查询用量</button></div>' + usageHtml +
       '<form data-form="usage" class="form-grid" style="margin-top:14px">' +
       '<div class="field"><label for="cfAccountId">Account ID</label><input class="input mono" id="cfAccountId" name="cfAccountId" value="' + esc(stt.cfAccountId) + '" placeholder="32 位十六进制"></div>' +
-      '<div class="field"><label for="cfApiToken">API Token</label><input class="input mono" id="cfApiToken" name="cfApiToken" type="password" autocomplete="off" value="' + esc(stt.cfApiToken) + '" placeholder="Workers Analytics: Read"></div>' +
+      '<div class="field"><label for="cfApiToken">API Token</label><input class="input mono" id="cfApiToken" name="cfApiToken" type="password" autocomplete="off" value="" placeholder="' + (sec.cfApiToken ? "已配置（留空保持不变）" : "Workers Analytics: Read") + '">' +
+      (sec.cfApiToken ? '<label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" name="clearCfApiToken"> 清除已保存的 Token</label>' : "") + '</div>' +
       '<div class="full btn-row"><button class="btn" type="submit">保存用量设置</button></div></form></div>';
 
     // 备份
     html += '<div class="card"><div class="card-h"><div><div class="card-t">备份与恢复</div><div class="card-d">导出包含设置、附加 Token 与订阅信息；「含密钥」还会带上 WARP 私钥，请妥善保管。</div></div></div>' +
       '<div class="btn-row"><button class="btn" data-a="backup">导出设置</button><button class="btn" data-a="backup" data-secrets="1">导出（含密钥）</button></div>' +
-      '<form data-form="restore" style="margin-top:14px"><div class="field"><label for="restoreText">粘贴备份 JSON</label><textarea class="input mono" id="restoreText" name="data" rows="3" placeholder=\'{"version":"2.0.0",...}\'></textarea></div>' +
+      '<form data-form="restore" style="margin-top:14px"><div class="field"><label for="restoreText">粘贴备份 JSON</label><textarea class="input mono" id="restoreText" name="data" rows="3" placeholder=\'{"version":"2.3.0","settings":{...}}\'></textarea></div>' +
       '<div class="btn-row" style="margin-top:8px"><button class="btn" type="submit">从备份恢复</button><span class="hint">恢复设置后会自动重建订阅；是否恢复 WARP 设备取决于备份内容。</span></div></form>' +
       '<div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line-soft)"><div class="li-t" style="color:var(--err)">危险区域</div><div class="btn-row" style="margin-top:10px">' +
       '<button class="btn sm danger" data-a="resetSettings">重置设置</button><button class="btn sm danger" data-a="resetAll">清空全部数据</button></div></div></div>';
@@ -529,7 +553,7 @@
       });
     },
     async resetWarp(el) {
-      var ok = await confirmDlg({ title: "重注册外层 WARP", message: "将清空当前外层设备并重新注册。旧节点立即失效，若注册失败需要重新手动注册。", okText: "清空并重注册", danger: true });
+      var ok = await confirmDlg({ title: "重注册外层 WARP", message: "将先注册新的外层设备，成功后再替换旧设备；若注册失败，旧设备保持可用。", okText: "重新注册", danger: true });
       if (!ok) return;
       await withBtn(el, async function () {
         await post("/api/actions/reset-warp", {});
@@ -547,11 +571,35 @@
     },
     copyNewToken() {
       var input = $("#newTokInput");
-      if (input) copyText(input.value).then(function () { toast("已复制", "ok"); });
+      if (input) copyText(input.value).then(function () { toast("已复制", "ok"); }, function () { toast("复制失败，请手动选择复制", "err"); });
+    },
+    copyImport(el) {
+      var f = S.ui.fmt || "clash";
+      var link = (S.d.links && S.d.links[f]) || "";
+      var input = $("#subLink");
+      if (input && input.value) link = input.value;
+      var cmd = f === "clash" ? "clash://install-config?url=" + encodeURIComponent(link) : link;
+      copyText(cmd).then(function () { toast("已复制导入命令", "ok"); }, function () { toast("复制失败，请手动选择复制", "err"); });
+    },
+    async rotateVgToken(el) {
+      var ok = await confirmDlg({ title: "轮换 VPNGate 内部 Token", message: "将生成新的内部 Token 并重建订阅；旧订阅里的 VPNGate 节点源地址会立即失效，需要重新导入订阅。", okText: "轮换并重建", danger: true });
+      if (!ok) return;
+      await withBtn(el, async function () {
+        var j = await post("/api/actions/rotate-vg-token", {});
+        await reload(); render();
+        toast(j.warning ? ("已轮换，但重建有提示：" + j.warning) : "已轮换内部 Token 并重建订阅", j.warning ? "" : "ok");
+      });
+    },
+    async logout(el) {
+      await withBtn(el, async function () {
+        await post("/logout", {});
+        location.href = "/";
+      });
     },
     dl(el) {
       var v = el.getAttribute("data-v") || "clash";
       var link = (S.d.links && S.d.links[v]) || "";
+      if (!link) { toast("暂无可下载的订阅链接", "err"); return; }
       var a = document.createElement("a");
       a.href = link; a.download = FORMATS[v] ? FORMATS[v].file : "subscription.yaml";
       document.body.appendChild(a); a.click(); a.remove();
@@ -566,9 +614,13 @@
       var hid = form ? form.querySelector('input[name="' + name + '"]') : null;
       if (hid) hid.value = v;
       if (name === "mode") {
-        post("/api/settings/general", { mode: v }).then(function (j) {
-          return reload().then(function () { render(); toast(j.warning ? ("已切换模式，但重建提示：" + j.warning) : "已切换为" + (v === "mom" ? " MoM 全家桶" : "基础 MASQUE"), j.warning ? "" : "ok"); });
-        }).catch(function (e) { render(); toast(e.message, "err"); });
+        withBtn(el, async function () {
+          try {
+            var j = await post("/api/settings/general", { mode: v });
+            await reload(); render();
+            toast(j.warning ? ("已切换模式，但重建提示：" + j.warning) : "已切换为" + (v === "mom" ? " MoM 全家桶" : "基础 MASQUE"), j.warning ? "" : "ok");
+          } catch (e) { render(); toast(e.message, "err"); }
+        });
       }
     },
     async toggleNever(el) {
@@ -633,10 +685,10 @@
     async resetSettings() {
       var ok = await confirmDlg({ title: "重置设置", message: "仅清除设置（SNI、传输、路由、通知等），保留密码、WARP 设备与订阅缓存。", okText: "重置设置", danger: true });
       if (!ok) return;
-      await post("/api/reset", { scope: "settings" });
+      var j = await post("/api/reset", { scope: "settings" });
       S.ui = { fmt: "clash", qr: false, diag: null, usage: null, newToken: null };
       await reload(); render();
-      toast("设置已重置", "ok");
+      toast(j.warning ? ("设置已重置，但重建提示：" + j.warning) : "设置已重置并为默认配置重建订阅", j.warning ? "" : "ok");
     },
     async resetAll() {
       var ok = await confirmDlg({ title: "清空全部数据", message: "将删除密码、WARP 设备、Token、日志、订阅缓存等全部 KV 数据，且不可恢复。操作完成后需要重新初始化。", okText: "清空全部", danger: true });
@@ -671,9 +723,16 @@
     async sub(data, f) {
       await saveAndRebuild("/api/settings/sub-path", data, f.querySelector("[type=submit]"), "订阅路径已更新");
     },
+    async subinfo(data, f) {
+      await withBtn(f.querySelector("[type=submit]"), async function () {
+        await post("/api/settings/sub-info", { quotaGB: Number(data.quotaGB) || 0, expireDate: data.expireDate || "" });
+        await reload(); render();
+        toast("订阅信息已保存", "ok");
+      });
+    },
     async token(data, f) {
       await withBtn(f.querySelector("[type=submit]"), async function () {
-        var j = await post("/api/tokens", { name: data.name, days: Number(data.days) || 0 });
+        var j = await post("/api/tokens", { name: data.name, days: Number(data.days) || 0, note: data.note || "" });
         await reload();
         S.ui.newToken = { name: j.record.name, link: j.link };
         render();
@@ -765,15 +824,14 @@
         "</nav>" +
         '<div class="side-foot">' +
         '<button type="button" data-a="theme" id="themeBtn">' + I.moon + "<span>切换主题</span></button>" +
-        '<button type="button" onclick="location.href=\'/logout\'">' + I.logout + "<span>退出登录</span></button>" +
+        '<button type="button" data-a="logout">' + I.logout + "<span>退出登录</span></button>" +
         '<div class="ver">v' + esc(S.d.version) + " · 单文件 Worker</div></div>";
       $("#themeBtn").addEventListener("click", themeToggle);
     }
     var tb = $("#themeBtnM");
     if (tb) tb.addEventListener("click", themeToggle);
+    // 服务端注入的 boot 数据即最新快照，直接渲染，不再重复请求 /api/overview
     render();
-    // 后台刷新一次数据，避免使用过期的 boot 数据
-    reload().then(render).catch(function () {});
   }
 
   if (mode === "app") initApp();

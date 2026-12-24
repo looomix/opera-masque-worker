@@ -83,7 +83,7 @@ test("buildConfig：MoM 全家桶完整结构", () => {
   assert.equal(stats.momEntries, 13);
   assert.equal(stats.vgEnabled, true);
   assert.equal(warnings.length, 0);
-  assert.ok(yaml.includes("sni: speed.cloudflare.com"));
+  assert.ok(yaml.includes('sni: "speed.cloudflare.com"'));
   assert.ok(yaml.includes("dialer-proxy:"));
   assert.ok(yaml.includes("MoM-198.1-443"));
   assert.ok(yaml.includes("proxy-providers:"));
@@ -137,6 +137,10 @@ test("Shadowrocket 链接与 usque 配置", () => {
   assert.equal(u.private_key, SAMPLE_WARP.privateKey);
   assert.equal(u.endpoint_pub_key, SAMPLE_WARP.peerPublicKey);
   assert.equal(u.sni, "www.cloudflare.com");
+  // 附带 SNI / MTU 参数（Shadowrocket 配置增强）
+  const withOpts = buildShadowrocketLinks(SAMPLE_WARP, { sni: "www.microsoft.com", transport: { mtu: 1280 } }).trim().split("\n");
+  assert.ok(withOpts[0].includes("sni=www.microsoft.com"));
+  assert.ok(withOpts[0].includes("mtu=1280"));
 });
 
 test("VPNGate CSV 解析、筛选与国家上限", () => {
@@ -167,6 +171,32 @@ test("VPNGate CSV 解析、筛选与国家上限", () => {
   assert.deepEqual([...q.countries], ["JP", "US"]);
   assert.equal(q.residentialOnly, false);
   assert.equal(q.limit, 30);
+  // 未知国家码被过滤，避免任意字符串制造无限缓存键
+  const q2 = parseVpngateQuery(new URL("https://x/api/vpngate?countries=jp,zz,CN,US,../../x&limit=3"));
+  assert.deepEqual([...q2.countries], ["JP", "US"]);
+  const q3 = parseVpngateQuery(new URL("https://x/api/vpngate?countries=XX,YY"));
+  assert.equal(q3.countries.size, 0);
+  // 未带 countries = 不过滤（null）；显式 countries= 或全部非法 = 空集合（0 节点）
+  assert.equal(parseVpngateQuery(new URL("https://x/api/vpngate")).countries, null);
+  const q4 = parseVpngateQuery(new URL("https://x/api/vpngate?countries="));
+  assert.equal(q4.countries.size, 0);
+  const emptyYaml = buildVpngateClashYaml(nodes, { countries: new Set(), residentialOnly: false, limit: 2 });
+  assert.equal((emptyYaml.match(/type: openvpn/g) || []).length, 0);
+  const allYaml = buildVpngateClashYaml(nodes, { countries: null, residentialOnly: false, limit: 1 });
+  assert.equal((allYaml.match(/type: openvpn/g) || []).length, 3); // JP / US / DE 各 1 个
+});
+
+test("buildConfig：全部取消 VPNGate 国家时节点源显式为空并给出提示", () => {
+  const { yaml, warnings } = buildConfig({
+    warp: SAMPLE_WARP,
+    warpInner: SAMPLE_WARP,
+    opera: SAMPLE_OPERA,
+    sni: "www.microsoft.com",
+    transport: SAMPLE_TRANSPORT,
+    opts: { ...SAMPLE_SETTINGS, vgCountries: [] }
+  });
+  assert.ok(yaml.includes("api/vpngate?countries=&residential=1"));
+  assert.ok(warnings.some((w) => w.includes("未选择任何 VPNGate")));
 });
 
 test("设置归一化与传输解析", () => {
@@ -186,6 +216,14 @@ test("设置归一化与传输解析", () => {
   assert.deepEqual(t, { network: "quic", cc: "reno", outerCc: "bbr", bbrProfile: "standard", udp: true, mtu: 1300 });
   assert.equal(resolveTransport({}).cc, DEFAULT_SETTINGS.ccMode);
   assert.equal(normalizeSettings({}).mode, "mom");
+  // 响应头字段控制字符清理（防止 CR/LF 让订阅响应头非法抛 500）
+  assert.equal(normalizeSettings({ profileName: "A\r\nB\u0000C" }).profileName, "A B C");
+  assert.equal(normalizeSettings({ profileName: "\n\n" }).profileName, DEFAULT_SETTINGS.profileName);
+  assert.equal(normalizeSettings({ expireDate: "2026-13-99" }).expireDate, ""); // 非法日期被丢弃
+  assert.equal(normalizeSettings({ expireDate: "2026-02-31" }).expireDate, ""); // 自动进位的假日期被拒绝
+  assert.equal(normalizeSettings({ expireDate: "2027-01-01" }).expireDate, "2027-01-01");
+  assert.equal(normalizeSettings({ expireDate: "bad" }).expireDate, "");
+  assert.equal(normalizeSettings({ webhookUrl: "http://x" }).webhookUrl, "");
 });
 
 test("密码与路径校验", () => {
@@ -218,4 +256,30 @@ test("审查修复回归：gate 为保留路径 / MASQUE 密钥加引号", async
   assert.ok(yaml.includes('private-key: "cHJpdmF0ZS1rZXktc2VjMQ=="'));
   assert.ok(yaml.includes('public-key: "cGVlci1wdWJsaWMta2V5"'));
   assert.ok(yaml.includes(G.WARP));
+});
+
+test("工具函数加固：safeEqual 空值、readJson 字节上限、版本比较、落地 IP 校验", async () => {
+  const { safeEqual, readJson, VERSION } = await import("../src/util.js");
+  const { cmpVersion } = await import("../src/index.js");
+  const { isValidLandingIp } = await import("../src/opera.js");
+  assert.equal(safeEqual("", ""), false);
+  assert.equal(safeEqual("", "x"), false);
+  assert.equal(safeEqual("x", "x"), true);
+  // 超 64KB 请求体返回空对象
+  const big = JSON.stringify({ password: "x".repeat(70000) });
+  const req = new Request("https://x.test/login", { method: "POST", body: big, headers: { "content-type": "application/json" } });
+  assert.deepEqual(await readJson(req), {});
+  const okReq = new Request("https://x.test/login", { method: "POST", body: JSON.stringify({ a: 1 }), headers: { "content-type": "application/json" } });
+  assert.deepEqual(await readJson(okReq), { a: 1 });
+  // 预发布后缀不会产生 NaN 误判
+  assert.equal(cmpVersion("2.10.0", "2.9.9"), 1);
+  assert.equal(cmpVersion("v2.3.0", "2.3.0"), 0);
+  assert.equal(cmpVersion("2.3.0-beta.1", "2.3.0"), -1);
+  assert.equal(cmpVersion("2.3.0-beta.1", "2.3.0-beta.2"), 0);
+  assert.equal(cmpVersion("2.2.2", "2.3.0"), -1);
+  assert.ok(/^\d+\.\d+\.\d+$/.test(VERSION));
+  assert.equal(isValidLandingIp("1.2.3.4"), true);
+  assert.equal(isValidLandingIp("2606:4700::1"), true);
+  assert.equal(isValidLandingIp("999.1.1.1"), false);
+  assert.equal(isValidLandingIp("evil\"}, {x: 1"), false);
 });

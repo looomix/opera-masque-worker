@@ -20,14 +20,15 @@ function authPage(kind) {
     "<h1>" + (isSetup ? "初始化管理面板" : "登录管理面板") + "</h1>" +
     '<p class="muted">' +
     (isSetup
-      ? "设置管理密码后即可注册 WARP 并生成订阅。密码至少 8 位，无法通过网页找回。"
+      ? "设置管理密码后即可注册 WARP 并生成订阅。密码至少 8 位，无法通过网页找回。若部署时设置了 SETUP_TOKEN，请在「初始化码」填写。"
       : "输入管理密码以管理订阅、线路与令牌。") +
     "</p>" +
     '<form id="authForm" method="post" action="' + (isSetup ? "/api/setup" : "/login") + '">' +
     '<div class="field"><label for="password">' + (isSetup ? "设置密码" : "管理密码") + "</label>" +
     '<input class="input" id="password" name="password" type="password" autocomplete="' + (isSetup ? "new-password" : "current-password") + '" required minlength="8" autofocus></div>' +
     (isSetup
-      ? '<div class="field"><label for="password2">确认密码</label><input class="input" id="password2" name="password2" type="password" autocomplete="new-password" required minlength="8"></div>'
+      ? '<div class="field"><label for="password2">确认密码</label><input class="input" id="password2" name="password2" type="password" autocomplete="new-password" required minlength="8"></div>' +
+        '<div class="field"><label for="setupToken">初始化码（如已配置 SETUP_TOKEN）</label><input class="input mono" id="setupToken" name="setupToken" type="password" autocomplete="off" placeholder="部署时设置了 SETUP_TOKEN 才需要填写"></div>'
       : "") +
     '<div class="auth-msg" id="authMsg"></div>' +
     '<button class="btn primary" type="submit" style="height:40px">' + (isSetup ? "完成初始化" : "登录") + "</button>" +

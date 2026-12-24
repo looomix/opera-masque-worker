@@ -17,6 +17,12 @@ const H2 = {
 
 export const REGIONS = { AS: "亚洲", EU: "欧洲", AM: "美洲" };
 
+export function isValidLandingIp(ip) {
+  const s = String(ip || "").trim();
+  if (/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(s)) return true;
+  return s.includes(":") && s.length <= 45 && /^[0-9a-fA-F:]+$/.test(s);
+}
+
 async function digestHash(algo, s) {
   if (/^md5$/i.test(algo)) return md5Hex(s);
   const name = /512/.test(algo) ? "SHA-512" : "SHA-256";
@@ -35,6 +41,16 @@ function randHex2(n) {
   return [...a].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+function buildDigestHeader(wa, url, cnonce) {
+  const g = (k) => (wa.match(new RegExp(`${k}="([^"]*)"`)) || [])[1] || "";
+  const realm = g("realm");
+  const nonce = g("nonce");
+  const qop = g("qop");
+  const opaque = g("opaque");
+  const algo = g("algorithm") || (wa.match(/algorithm=([\w-]+)/) || [])[1] || "MD5";
+  return { realm, nonce, qop, opaque, algo, uri: new URL(url).pathname, cnonce };
+}
+
 class Session {
   constructor() {
     this.jar = "";
@@ -43,33 +59,32 @@ class Session {
     const sc = r.headers.getSetCookie?.() || [];
     if (sc.length) this.jar = sc.map((c) => c.split(";")[0]).join("; ");
   }
+  async _digestAuth(r, url) {
+    const { realm, nonce, qop, opaque, algo, uri, cnonce } = buildDigestHeader(r.headers.get("www-authenticate") || "", url, randHex2(8));
+    const nc = "00000001";
+    const H1 = await digestHash(algo, `${API_USER}:${realm}:${API_PASS}`);
+    const H22 = await digestHash(algo, `POST:${uri}`);
+    const q2 = qop ? qop.split(",")[0].trim() : "";
+    const resp = q2
+      ? await digestHash(algo, `${H1}:${nonce}:${nc}:${cnonce}:${q2}:${H22}`)
+      : await digestHash(algo, `${H1}:${nonce}:${H22}`);
+    let a = `Digest username="${API_USER}", realm="${realm}", nonce="${nonce}", uri="${uri}", response="${resp}", algorithm=${algo}`;
+    if (q2) a += `, qop=${q2}, nc=${nc}, cnonce="${cnonce}"`;
+    if (opaque) a += `, opaque="${opaque}"`;
+    return a;
+  }
   async rpc(path, params) {
     const url = `${EP}/${path}`;
     const body = new URLSearchParams(params).toString();
     const base = () => ({ ...H2, ...(this.jar ? { Cookie: this.jar } : {}) });
     let r = await fetchWithTimeout(url, { method: "POST", headers: base(), body }, 15000);
-    if (r.status === 401) {
-      const wa = r.headers.get("www-authenticate") || "";
-      const g = (k) => (wa.match(new RegExp(`${k}="([^"]*)"`)) || [])[1] || "";
-      const realm = g("realm");
-      const nonce = g("nonce");
-      const qop = g("qop");
-      const opaque = g("opaque");
-      const algo = g("algorithm") || (wa.match(/algorithm=([\w-]+)/) || [])[1] || "MD5";
-      const uri = new URL(url).pathname;
-      const cnonce = randHex2(8);
-      const nc = "00000001";
-      const H1 = await digestHash(algo, `${API_USER}:${realm}:${API_PASS}`);
-      const H22 = await digestHash(algo, `POST:${uri}`);
-      const q2 = qop ? qop.split(",")[0].trim() : "";
-      const resp = q2
-        ? await digestHash(algo, `${H1}:${nonce}:${nc}:${cnonce}:${q2}:${H22}`)
-        : await digestHash(algo, `${H1}:${nonce}:${H22}`);
-      let a = `Digest username="${API_USER}", realm="${realm}", nonce="${nonce}", uri="${uri}", response="${resp}", algorithm=${algo}`;
-      if (q2) a += `, qop=${q2}, nc=${nc}, cnonce="${cnonce}"`;
-      if (opaque) a += `, opaque="${opaque}"`;
+    // 401 Digest：最多重试 2 次（兼容服务端 nonce 过期 / stale 的情况）
+    let retries = 0;
+    while (r.status === 401 && retries < 2) {
+      retries++;
+      const auth = await this._digestAuth(r, url);
       this._absorb(r);
-      r = await fetchWithTimeout(url, { method: "POST", headers: { ...base(), Authorization: a }, body }, 15000);
+      r = await fetchWithTimeout(url, { method: "POST", headers: { ...base(), Authorization: auth }, body }, 15000);
     }
     this._absorb(r);
     if (!r.ok) throw new Error(`${path} HTTP ${r.status}`);
@@ -95,26 +110,36 @@ export async function fetchOpera() {
   const password = gp.data?.device_password;
   if (!password) throw new Error("Opera 未返回设备密码");
 
-  const landings = [];
-  for (const [code, loc] of Object.entries(REGIONS)) {
-    let disc;
-    try {
-      disc = await s.rpc("discover", { serial_no: idHash, requested_geo: code });
-    } catch {
-      continue;
-    }
-    let seq = 0;
-    for (const x of disc.data?.ips || []) {
-      seq += 1;
-      landings.push({
-        tag: `${loc}${seq}`,
-        loc,
-        ip: x.ip,
-        port: (x.port && x.port[0]) || 443,
-        host: `${code.toLowerCase()}${seq - 1}.sec-tunnel.com`
-      });
-    }
-  }
-  if (!landings.length) throw new Error("Opera 未返回任何可用落地");
-  return { username: idHash, password, landings, fetchedAt: new Date().toISOString() };
+  const warnings = [];
+  const results = await Promise.all(
+    Object.entries(REGIONS).map(async ([code, loc]) => {
+      let disc;
+      try {
+        disc = await s.rpc("discover", { serial_no: idHash, requested_geo: code });
+      } catch (e) {
+        warnings.push(`${loc}（${code}）discover 失败：${String(e?.message || e)}`);
+        return [];
+      }
+      const out = [];
+      const ips = disc.data?.ips || [];
+      for (let i = 0; i < ips.length; i++) {
+        const x = ips[i];
+        const ip = String(x?.ip || "").trim();
+        if (!isValidLandingIp(ip)) continue;
+        const rawPort = Array.isArray(x?.port) ? Number(x.port[0]) : Number(x?.port);
+        const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort < 65536 ? rawPort : 443;
+        out.push({
+          tag: `${loc}${i + 1}`,
+          loc,
+          ip,
+          port,
+          host: `${code.toLowerCase()}${i}.sec-tunnel.com`
+        });
+      }
+      return out;
+    })
+  );
+  const landings = results.flat();
+  if (!landings.length) throw new Error("Opera 未返回任何可用落地" + (warnings.length ? `（${warnings.join("；")}）` : ""));
+  return { username: idHash, password, landings, fetchedAt: new Date().toISOString(), warnings };
 }

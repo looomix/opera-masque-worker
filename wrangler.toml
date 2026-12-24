@@ -4,14 +4,17 @@ compatibility_date = "2026-11-01"
 workers_dev = true
 
 # 绑定 KV：变量名必须是 KV（Pages 里同样叫 KV）
+# 部署前必须把下面 id 替换为 `npx wrangler kv namespace create KV` 返回的真实 id（32 位十六进制），否则 wrangler deploy 会报错
 [[kv_namespaces]]
 binding = "KV"
 id = "<your-kv-namespace-id>"
 
-# 可选变量（需要时取消注释；ACCESS_PASSWORD 建议用 `npx wrangler secret put ACCESS_PASSWORD` 写入，避免明文进仓库）
+# 可选变量（需要时取消注释；带密钥性质的变量建议用 `npx wrangler secret put 变量名` 写入，避免明文进仓库）
 # [vars]
-# UPDATE_REPO = "looomix/opera-masque-worker"
-# ACCESS_PASSWORD = "换成一个你自己的访问密码"
+# UPDATE_REPO = "looomix/opera-masque-worker"     # 可选：检查 GitHub Release 更新
+# [secrets]
+# ACCESS_PASSWORD = "换成一个你自己的访问密码"      # 可选：全站 + 订阅访问密码
+# SETUP_TOKEN = "换成一个随机初始化码"              # 可选：首次初始化面板时必须填写，防止被他人抢先认领
 
 # 说明：
 # 1. 默认不配置 Cron 定时触发器：订阅只在首次使用 / 手动「刷新订阅」/ 修改设置时生成，之后长期有效，避免定时重建带来的外部接口调用与 KV 写入。

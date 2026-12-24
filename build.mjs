@@ -8,6 +8,15 @@ import { fileURLToPath } from "node:url";
 const root = path.dirname(fileURLToPath(import.meta.url));
 const p = (...x) => path.join(root, ...x);
 
+// 版本号单一来源校验：package.json 与 src/util.js 的 VERSION 必须一致，避免两处漂移
+const pkg = JSON.parse(fs.readFileSync(p("package.json"), "utf8"));
+const utilSrc = fs.readFileSync(p("src/util.js"), "utf8");
+const utilVer = (utilSrc.match(/export const VERSION = "([^"]+)"/) || [])[1];
+if (!utilVer) throw new Error("无法从 src/util.js 解析 VERSION");
+if (utilVer !== pkg.version) {
+  throw new Error(`版本号不一致：package.json=${pkg.version}，src/util.js=${utilVer}（请同步后重新构建）`);
+}
+
 const rawCss = fs.readFileSync(p("src/client/app.css"), "utf8");
 // 把壁纸占位符替换为内联 data URI（CSP 已允许 img-src data:）
 const toDataUri = (file) => "data:image/jpeg;base64," + fs.readFileSync(p("src/client", file)).toString("base64");

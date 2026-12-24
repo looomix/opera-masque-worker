@@ -1,30 +1,33 @@
 // opera-masque-worker 入口：路由 / 认证 / 订阅输出 / 管理 API
-import { VERSION, b64utf8, clampInt, fetchWithTimeout, json, readJson, safeEqual } from "./util.js";
+import { VERSION, b64utf8, clampInt, fetchWithTimeout, json, readJson, randHex, safeEqual } from "./util.js";
 import { SNI_PRESETS, DEFAULT_SNI, normalizeSni, resolveSni } from "./sni.js";
 import { buildShadowrocketLinks, buildUsqueConfig, VG_COUNTRY_KEYS } from "./config.js";
 import { VPNGATE_COUNTRY_META, handleVpngateRequest } from "./vpngate.js";
 import {
   makeCred, checkPassword, signToken, verifyToken, verifyAnyToken, listTokens, createToken, revokeToken,
   touchToken, readCookie, loginAllowed, registerLoginFailure, clearLoginFailures, normalizePath, validatePassword,
-  accessPassword, accessGateKey, checkAccess, gateCookieHeader
+  accessPassword, accessGateKey, checkAccess, gateCookieHeader, getDefaultToken, clearDefaultTokenExpiry
 } from "./auth.js";
 import {
-  K_CRED, K_WARP, K_WARP_INNER, K_WARP_CD, K_CFG, K_STATE, K_ERR, K_LOCK, K_LANDINGS, K_LOGS, K_TOKENS, K_CLAIM,
-  DEFAULT_SETTINGS, getSettings, saveSettings, patchSettings, addLog, getLogs, registerWarpToKv, registerInnerToKv, rebuild,
-  ensureConfig, normalizeCc, normalizeOuterCc, normalizeBbrProfile
+  K_CRED, K_WARP, K_WARP_INNER, K_STATE, K_ERR, K_LOGS, K_TOKENS, K_CLAIM,
+  K_SET, RESET_KEYS,
+  DEFAULT_SETTINGS, getSettings, saveSettings, normalizeSettings, patchSettings, addLog, getLogs,
+  registerWarpToKv, registerInnerToKv, rebuild, ensureConfig, resolveTransport,
+  normalizeCc, normalizeOuterCc, normalizeBbrProfile
 } from "./store.js";
 import { runDiagnose } from "./diagnose.js";
 import { sendNotify, notifyAsync } from "./notify.js";
 import { renderShell } from "./ui.js";
 
-const COOKIE = "om_session";
+const COOKIE = "__Host-om_session";
 const COOKIE_MAX_AGE = 30 * 24 * 3600;
 
 const SEC_HEADERS = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "x-frame-options": "DENY",
-  "permissions-policy": "camera=(), microphone=(), geolocation=()"
+  "permissions-policy": "camera=(), microphone=(), geolocation=()",
+  "strict-transport-security": "max-age=31536000"
 };
 const CSP =
   "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
@@ -51,6 +54,57 @@ function checkCsrf(req, url) {
 async function sha256hex(text) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// ---------- 密钥脱敏：接口/页面 boot 不下发明文，只告知是否已配置 ----------
+const SECRET_SETTING_KEYS = ["tgToken", "cfApiToken", "webhookUrl", "vgToken"];
+
+function publicSettings(settings) {
+  const out = { ...settings };
+  for (const k of SECRET_SETTING_KEYS) out[k] = "";
+  return out;
+}
+function secretsSet(settings) {
+  const out = {};
+  for (const k of SECRET_SETTING_KEYS) out[k] = !!settings[k];
+  return out;
+}
+
+// ---------- 备份字段校验 ----------
+function sanitizeBackupTokens(arr) {
+  if (!Array.isArray(arr)) return null;
+  const out = [];
+  for (const t of arr.slice(0, 20)) {
+    if (!t || typeof t !== "object") continue;
+    const id = String(t.id || "");
+    if (!/^[0-9a-f]{12}$/.test(id) || out.some((x) => x.id === id)) continue;
+    const iso = (v) => (v && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
+    out.push({
+      id,
+      name: String(t.name || "").trim().slice(0, 40) || `Token ${out.length + 1}`,
+      note: String(t.note || "").trim().slice(0, 120),
+      createdAt: iso(t.createdAt) || new Date().toISOString(),
+      expiresAt: iso(t.expiresAt),
+      lastUsedAt: iso(t.lastUsedAt)
+    });
+  }
+  return out;
+}
+function sanitizeBackupWarp(w) {
+  if (!w || typeof w !== "object") return null;
+  const priv = String(w.privateKey || "");
+  const pub = String(w.peerPublicKey || "");
+  if (!/^[A-Za-z0-9+/=_-]{20,512}$/.test(priv) || !/^[A-Za-z0-9+/=_-]{20,512}$/.test(pub)) return null;
+  const pickIp = (v) => (/^[0-9a-fA-F:.]{3,64}$/.test(String(v || "")) ? String(v) : "");
+  return {
+    deviceId: String(w.deviceId || "").slice(0, 64),
+    token: String(w.token || "").slice(0, 256),
+    privateKey: priv,
+    peerPublicKey: pub,
+    ipv4: pickIp(w.ipv4),
+    ipv6: pickIp(w.ipv6),
+    registeredAt: w.registeredAt && !Number.isNaN(Date.parse(w.registeredAt)) ? new Date(w.registeredAt).toISOString() : new Date().toISOString()
+  };
 }
 
 // ---------- 订阅响应 ----------
@@ -91,11 +145,12 @@ async function handleSubscription(req, env, ctx, url, settings) {
   if (target === "shadowrocket" || target === "sr") {
     const warp = await env.KV.get(K_WARP, "json");
     if (!warp || !warp.privateKey) return notFound();
-    const text = buildShadowrocketLinks(warp);
+    const text = buildShadowrocketLinks(warp, { sni: resolveSni(settings), transport: resolveTransport(settings) });
     return new Response(text, {
       status: 200,
       headers: {
         ...subBaseHeaders(settings),
+        ...SEC_HEADERS,
         "content-type": "text/plain; charset=utf-8",
         "content-disposition": 'inline; filename="opera-masque-shadowrocket.txt"'
       }
@@ -109,21 +164,28 @@ async function handleSubscription(req, env, ctx, url, settings) {
       status: 200,
       headers: {
         ...subBaseHeaders(settings),
+        ...SEC_HEADERS,
         "content-type": "application/json; charset=utf-8",
         "content-disposition": 'inline; filename="usque-config.json"'
       }
     });
   }
   // 默认：Clash YAML
-  const headers = { ...subBaseHeaders(settings), "content-type": "text/yaml; charset=utf-8", "content-disposition": `inline; filename="${settings.subPath}.yaml"` };
+  const headers = {
+    ...subBaseHeaders(settings),
+    ...SEC_HEADERS,
+    "content-type": "text/yaml; charset=utf-8",
+    "content-disposition": `inline; filename="${settings.subPath}.yaml"`
+  };
+  if (settings.quotaGB > 0) {
+    const total = Math.round(settings.quotaGB * 1024 ** 3);
+    const expMs = settings.expireDate ? new Date(`${settings.expireDate}T23:59:59Z`).getTime() : NaN;
+    const expire = Number.isFinite(expMs) ? Math.floor(expMs / 1000) : 0;
+    headers["subscription-userinfo"] = `upload=0; download=0; total=${total}; expire=${expire}`;
+  }
   const etag = `"${(await sha256hex(yaml)).slice(0, 20)}"`;
   headers.etag = etag;
   if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
-  if (settings.quotaGB > 0) {
-    const total = settings.quotaGB * 1024 ** 3;
-    const expire = settings.expireDate ? Math.floor(new Date(`${settings.expireDate}T23:59:59Z`).getTime() / 1000) : 0;
-    headers["subscription-userinfo"] = `upload=0; download=0; total=${total}; expire=${expire}`;
-  }
   return new Response(yaml, { status: 200, headers });
 }
 
@@ -137,7 +199,7 @@ async function buildOverview(env, { url, cred, settings }) {
     listTokens(env),
     env.KV.get(K_ERR, "json")
   ]);
-  const defaultToken = await signToken(cred, settings.tokenNeverExpire);
+  const defaultToken = await getDefaultToken(env, cred, settings.tokenNeverExpire);
   const accessPw = accessPassword(env);
   const pwq = accessPw ? `&pw=${encodeURIComponent(accessPw)}` : "";
   const base = `${url.origin}/${settings.subPath}?token=${encodeURIComponent(defaultToken)}${pwq}`;
@@ -155,7 +217,8 @@ async function buildOverview(env, { url, cred, settings }) {
       usque: `${base}&target=usque`
     },
     tokens: tokens.map((t) => ({ id: t.id, name: t.name, note: t.note || "", createdAt: t.createdAt, expiresAt: t.expiresAt || null, lastUsedAt: t.lastUsedAt || null })),
-    settings,
+    settings: publicSettings(settings),
+    secretsSet: secretsSet(settings),
     state: state || null,
     warp: safeWarp(warp),
     warpInner: safeWarp(warpInner),
@@ -171,8 +234,10 @@ async function getUsage(settings) {
   if (!settings.cfAccountId || !settings.cfApiToken) return { ok: false, error: "请先填写 Account ID 与 API Token" };
   const now = new Date();
   const since = new Date(now.getTime() - 24 * 3600 * 1000);
-  const dayStart = since.toISOString().slice(0, 10);
-  const dayEnd = now.toISOString().slice(0, 10);
+  // KV 指标只有 UTC 自然日粒度：只取今天（UTC），避免跨日时把两个自然日累计当成 24 小时
+  const utcDay = now.toISOString().slice(0, 10);
+  const dayStart = utcDay;
+  const dayEnd = utcDay;
   const query = `query($acc:String!,$start:Time!,$end:Time!,$d1:Date!,$d2:Date!){
   viewer { accounts(filter:{accountTag:$acc}) {
     workersInvocationsAdaptive(limit:100, filter:{datetime_geq:$start, datetime_leq:$end}) { sum { requests errors subrequests } }
@@ -207,8 +272,8 @@ async function getUsage(settings) {
       items: [
         { label: "Workers 请求（近 24h，免费版 100,000/天）", value: reqs, limit: 100000 },
         { label: "Workers 错误（近 24h）", value: errs, limit: Math.max(1000, reqs) },
-        { label: "KV 读取（今日，免费版 100,000/天）", value: kvRead, limit: 100000 },
-        { label: "KV 写入（今日，免费版 1,000/天）", value: kvWrite, limit: 1000 }
+        { label: "KV 读取类操作（今日 UTC 累计，免费版 100,000/天）", value: kvRead, limit: 100000 },
+        { label: "KV 写入（今日 UTC 累计，免费版 1,000/天）", value: kvWrite, limit: 1000 }
       ]
     };
   } catch (e) {
@@ -217,18 +282,23 @@ async function getUsage(settings) {
 }
 
 // ---------- 更新检查 ----------
-function cmpVersion(a, b) {
-  const pa = String(a).replace(/^v/, "").split(".").map(Number);
-  const pb = String(b).replace(/^v/, "").split(".").map(Number);
-  for (let i = 0; i < 3; i++) {
+export function cmpVersion(a, b) {
+  const parse = (v) => String(v || "").replace(/^v/i, "").split(/[-+]/)[0].split(".").map((x) => parseInt(x, 10) || 0);
+  const pa = parse(a), pb = parse(b);
+  const n = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < n; i++) {
     const x = pa[i] || 0, y = pb[i] || 0;
     if (x !== y) return x > y ? 1 : -1;
   }
+  // 核心版本相同：正式版 > 预发布版（2.3.0 > 2.3.0-beta.1）
+  const preA = /-/.test(String(a || "").replace(/^v/i, ""));
+  const preB = /-/.test(String(b || "").replace(/^v/i, ""));
+  if (preA !== preB) return preA ? -1 : 1;
   return 0;
 }
 async function checkUpdate(env) {
   const repo = env && env.UPDATE_REPO ? String(env.UPDATE_REPO) : "";
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(repo) || repo.split("/").some((x) => x === "." || x === "..")) {
     return { ok: true, hasUpdate: false, current: VERSION, latest: "", note: "未配置更新源（在 Worker 变量里设置 UPDATE_REPO=用户名/仓库名 后可检查 GitHub Release）" };
   }
   try {
@@ -245,19 +315,14 @@ async function checkUpdate(env) {
 }
 
 // ---------- 管理 API ----------
-async function handleApi(req, env, ctx, url, path, method, { cred, settings, ip }) {
+async function handleApi(req, env, ctx, url, path, method, { cred, settings: initialSettings, ip }) {
   const origin = url.origin;
+  let settings = initialSettings;
 
   // ===== GET =====
   if (method === "GET" || method === "HEAD") {
     if (path === "/api/overview") return json(await buildOverview(env, { url, cred, settings }));
-    if (path === "/api/state") {
-      const state = await env.KV.get(K_STATE, "json");
-      return json({ ok: true, state: state || null, settings, version: VERSION });
-    }
-    if (path === "/api/logs") return json({ ok: true, logs: await getLogs(env) });
-    if (path === "/api/tokens") return json({ ok: true, tokens: await listTokens(env) });
-    if (path === "/api/diagnose") return json({ ok: true, items: await runDiagnose(env, { host: url.hostname }) });
+    if (path === "/api/diagnose") return json({ ok: true, items: await runDiagnose(env, { host: url.hostname, origin }) });
     if (path === "/api/usage") return json(await getUsage(settings));
     if (path === "/api/check-update") return json(await checkUpdate(env));
     if (path === "/api/backup") {
@@ -294,29 +359,45 @@ async function handleApi(req, env, ctx, url, path, method, { cred, settings, ip 
     return json({ ok: true, warpInner: { ipv4: w.ipv4, ipv6: w.ipv6, registeredAt: w.registeredAt } });
   }
   if (path === "/api/actions/reset-warp" || path === "/api/reset-warp") {
-    await env.KV.delete(K_WARP);
-    await env.KV.delete(K_WARP_CD);
+    // 先注册新设备，成功后再覆盖旧设备；失败时旧设备保持可用
     const w = await registerWarpToKv(env, "cf-worker");
-    await addLog(env, "warp", `重注册外层 WARP：${w.ipv4 || "-"}`, "warn");
-    return json({ ok: true });
+    await addLog(env, "warp", `重注册外层 WARP 成功：${w.ipv4 || "-"}`, "warn");
+    return json({ ok: true, warp: { ipv4: w.ipv4, ipv6: w.ipv6, registeredAt: w.registeredAt } });
   }
   if (path === "/api/actions/refresh" || path === "/api/refresh") {
     try {
-      const state = await rebuild(env, { ctx, origin, trigger: "manual" });
+      const state = await rebuild(env, { ctx, origin, trigger: "manual", refreshOpera: true });
       await addLog(env, "refresh", `手动重建：${state.stats.combos} 个组合节点 · 落地 ${state.stats.landings}`);
       return json({ ok: true, state });
     } catch (e) {
       return json({ ok: false, error: String(e?.message || e) }, 502);
     }
   }
+  if (path === "/api/actions/rotate-vg-token") {
+    settings = await saveSettings(env, { ...settings, vgToken: randHex(16) });
+    await addLog(env, "vpngate", "已轮换 VPNGate 内部 Token", "warn");
+    let warning = "";
+    try {
+      const st = await rebuild(env, { ctx, origin, trigger: "vpngate" });
+      if (st.warnings && st.warnings.length) warning = st.warnings.join("；");
+    } catch (e) {
+      warning = String(e?.message || e);
+    }
+    return json({ ok: true, warning, settings: publicSettings(settings) });
+  }
   if (path === "/api/actions/notify-test") {
     const sent = await sendNotify(settings, "测试通知", `来自管理面板的测试消息（${new Date().toISOString()}）`);
     return json({ ok: true, sent });
   }
 
-  // 设置类修改后统一重建，重建失败不丢设置、只在响应里带 warning
+  // 设置类修改后统一重建；设置无变化时跳过写 KV 与重建；重建失败不丢设置、只在响应里带 warning
   const applyAndRebuild = async (patch, logType, logMsg) => {
-    const next = await patchSettings(env, patch);
+    const next = normalizeSettings({ ...settings, ...patch });
+    if (JSON.stringify(next) === JSON.stringify(settings)) {
+      return json({ ok: true, warning: "", unchanged: true, settings: publicSettings(next) });
+    }
+    await saveSettings(env, next);
+    settings = next;
     await addLog(env, logType, logMsg);
     let warning = "";
     try {
@@ -325,7 +406,7 @@ async function handleApi(req, env, ctx, url, path, method, { cred, settings, ip 
     } catch (e) {
       warning = String(e?.message || e);
     }
-    return json({ ok: true, warning, settings: next });
+    return json({ ok: true, warning, unchanged: false, settings: publicSettings(settings) });
   };
 
   if (path === "/api/settings/sni" || path === "/api/sni") {
@@ -380,29 +461,54 @@ async function handleApi(req, env, ctx, url, path, method, { cred, settings, ip 
     for (const c of VG_COUNTRY_KEYS) patch[`vg${c}`] = !!body[`vg${c}`];
     return applyAndRebuild(patch, "vpngate", `VPNGate 设置更新（${patch.vgEnabled ? "启用" : "关闭"}，每国家上限 ${patch.vgLimit}）`);
   }
+  if (path === "/api/settings/sub-info") {
+    const next = normalizeSettings({ ...settings, quotaGB: clampInt(body.quotaGB, 0, 100000, 0), expireDate: body.expireDate });
+    if (JSON.stringify(next) === JSON.stringify(settings)) return json({ ok: true, unchanged: true });
+    settings = await saveSettings(env, next);
+    await addLog(env, "settings", `订阅信息更新：流量 ${settings.quotaGB} GB，到期 ${settings.expireDate || "未设置"}`);
+    return json({ ok: true, settings: publicSettings(settings) });
+  }
   if (path === "/api/settings/sub-path" || path === "/api/sub-path") {
     const sp = normalizePath(body.subPath);
     if (!sp) return json({ ok: false, error: "路径只允许 1–64 位字母、数字、下划线、连字符，且不能是保留字（api / login / logout / setup）" }, 400);
-    await patchSettings(env, { subPath: sp });
+    if (sp === settings.subPath) return json({ ok: true, subPath: sp, unchanged: true });
+    settings = await patchSettings(env, { subPath: sp });
     await addLog(env, "settings", `订阅路径修改为 /${sp}`);
     return json({ ok: true, subPath: sp });
   }
   if (path === "/api/settings/security" || path === "/api/token-expire") {
     const val = body.tokenNeverExpire !== undefined ? body.tokenNeverExpire : body.neverExpire;
     const on = val !== false;
-    await patchSettings(env, { tokenNeverExpire: on });
+    if (on === settings.tokenNeverExpire) return json({ ok: true, unchanged: true });
+    settings = await patchSettings(env, { tokenNeverExpire: on });
+    if (on) await clearDefaultTokenExpiry(env);
     await addLog(env, "settings", `主令牌永不过期：${on ? "开" : "关"}`);
-    return json({ ok: true });
+    return json({ ok: true, settings: publicSettings(settings) });
   }
   if (path === "/api/settings/notify") {
-    await patchSettings(env, { tgToken: body.tgToken, tgChat: body.tgChat, webhookUrl: body.webhookUrl });
+    const patch = {};
+    if (body.tgChat !== undefined) patch.tgChat = body.tgChat;
+    // 密钥字段遵循「留空表示不修改」，显式清除请传 clearXxx=true
+    if (body.clearTgToken === true) patch.tgToken = "";
+    else if (String(body.tgToken || "").trim()) patch.tgToken = body.tgToken;
+    if (body.clearWebhook === true) patch.webhookUrl = "";
+    else if (String(body.webhookUrl || "").trim()) patch.webhookUrl = body.webhookUrl;
+    const next = normalizeSettings({ ...settings, ...patch });
+    if (JSON.stringify(next) === JSON.stringify(settings)) return json({ ok: true, unchanged: true, secretsSet: secretsSet(settings) });
+    settings = await saveSettings(env, next);
     await addLog(env, "settings", "通知设置已更新");
-    return json({ ok: true });
+    return json({ ok: true, secretsSet: secretsSet(settings) });
   }
   if (path === "/api/settings/usage") {
-    await patchSettings(env, { cfAccountId: body.cfAccountId, cfApiToken: body.cfApiToken });
+    const patch = {};
+    if (body.cfAccountId !== undefined) patch.cfAccountId = body.cfAccountId;
+    if (body.clearCfApiToken === true) patch.cfApiToken = "";
+    else if (String(body.cfApiToken || "").trim()) patch.cfApiToken = body.cfApiToken;
+    const next = normalizeSettings({ ...settings, ...patch });
+    if (JSON.stringify(next) === JSON.stringify(settings)) return json({ ok: true, unchanged: true, secretsSet: secretsSet(settings) });
+    settings = await saveSettings(env, next);
     await addLog(env, "settings", "用量统计设置已更新");
-    return json({ ok: true });
+    return json({ ok: true, secretsSet: secretsSet(settings) });
   }
   if (path === "/api/password") {
     if (!(await checkPassword(cred, String(body.current || "")))) return json({ ok: false, error: "当前密码不正确" }, 401);
@@ -411,13 +517,14 @@ async function handleApi(req, env, ctx, url, path, method, { cred, settings, ip 
     const nextCred = await makeCred(String(body.next));
     await env.KV.put(K_CRED, JSON.stringify(nextCred));
     await env.KV.delete(K_TOKENS);
+    await clearDefaultTokenExpiry(env);
     await clearLoginFailures(env, ip);
     await addLog(env, "password", "管理密码已修改，所有订阅 Token 与登录态失效", "warn");
     return json({ ok: true });
   }
   if (path === "/api/tokens") {
     const days = clampInt(body.days, 0, 3650, 0);
-    const created = await createToken(env, cred, { name: body.name, days });
+    const created = await createToken(env, cred, { name: body.name, days, note: body.note });
     await addLog(env, "token", `创建附加 Token：${created.record.name}${days ? `（${days} 天）` : "（永久）"}`);
     const accessPw = accessPassword(env);
     const link = `${origin}/${settings.subPath}?token=${encodeURIComponent(created.token)}${accessPw ? `&pw=${encodeURIComponent(accessPw)}` : ""}`;
@@ -435,38 +542,65 @@ async function handleApi(req, env, ctx, url, path, method, { cred, settings, ip 
   if (path === "/api/restore") {
     const b = body.backup;
     if (!b || typeof b !== "object" || Array.isArray(b)) return json({ ok: false, error: "备份内容为空或格式不正确" }, 400);
-    const src = b.settings && typeof b.settings === "object" ? b.settings : {};
+    if (!b.settings || typeof b.settings !== "object" || Array.isArray(b.settings)) {
+      return json({ ok: false, error: "备份缺少 settings 字段，不是有效的面板备份" }, 400);
+    }
+    const src = b.settings;
     const next = { ...settings };
     for (const k of Object.keys(DEFAULT_SETTINGS)) {
       if (k === "siteOrigin" || k === "vgToken") continue;
+      // 脱敏备份里的密钥字段为空：视为「不修改」，避免恢复设置时清空现有密钥
+      if (SECRET_SETTING_KEYS.includes(k) && !src[k]) continue;
       if (Object.prototype.hasOwnProperty.call(src, k)) next[k] = src[k];
     }
-    await saveSettings(env, next);
-    if (Array.isArray(b.tokens)) await env.KV.put(K_TOKENS, JSON.stringify(b.tokens.slice(0, 20)));
-    if (b.warp && b.warp.privateKey && b.warp.peerPublicKey) {
-      await env.KV.put(K_WARP, JSON.stringify({ ...b.warp, registeredAt: b.warp.registeredAt || new Date().toISOString() }));
-    }
-    if (b.warpInner && b.warpInner.privateKey && b.warpInner.peerPublicKey) {
-      await env.KV.put(K_WARP_INNER, JSON.stringify({ ...b.warpInner, registeredAt: b.warpInner.registeredAt || new Date().toISOString() }));
-    }
+    settings = await saveSettings(env, next);
+    const notes = [];
+    const cleanTokens = sanitizeBackupTokens(b.tokens);
+    if (cleanTokens) await env.KV.put(K_TOKENS, JSON.stringify(cleanTokens));
+    const cleanWarp = sanitizeBackupWarp(b.warp);
+    if (cleanWarp) await env.KV.put(K_WARP, JSON.stringify(cleanWarp));
+    else if (b.warp) notes.push("备份中的外层 WARP 设备格式无效，已忽略");
+    const cleanInner = sanitizeBackupWarp(b.warpInner);
+    if (cleanInner) await env.KV.put(K_WARP_INNER, JSON.stringify(cleanInner));
+    else if (b.warpInner) notes.push("备份中的内层 WARP 设备格式无效，已忽略");
     await addLog(env, "restore", "从备份恢复设置");
-    let warning = "";
+    let warning = notes.join("；");
     try {
-      if (await env.KV.get(K_WARP, "json")) await rebuild(env, { ctx, origin, trigger: "restore" });
+      if (await env.KV.get(K_WARP, "json")) {
+        const st = await rebuild(env, { ctx, origin, trigger: "restore" });
+        if (st.warnings && st.warnings.length) warning = [warning, ...st.warnings].filter(Boolean).join("；");
+      }
     } catch (e) {
-      warning = String(e?.message || e);
+      warning = [warning, String(e?.message || e)].filter(Boolean).join("；");
     }
     return json({ ok: true, warning });
   }
   if (path === "/api/reset") {
     if (body.scope === "all") {
-      const keys = [K_CRED, "settings", K_WARP, K_WARP_INNER, K_WARP_CD, K_CFG, K_STATE, K_ERR, K_LOCK, K_LANDINGS, K_LOGS, K_TOKENS, K_CLAIM, "stat:usage:cache"];
-      await Promise.all(keys.map((k) => env.KV.delete(k)));
+      await Promise.all(RESET_KEYS.map((k) => env.KV.delete(k)));
+      // 限速计数键 rl:* 按前缀清理（支持分页）
+      try {
+        let cursor;
+        do {
+          const list = await env.KV.list({ prefix: "rl:", cursor });
+          await Promise.all((list.keys || []).map((k) => env.KV.delete(k.name)));
+          cursor = list.list_complete ? undefined : list.cursor;
+        } while (cursor);
+      } catch { /* ignore */ }
       return json({ ok: true });
     }
-    await env.KV.delete("settings");
+    await env.KV.delete(K_SET);
     await addLog(env, "reset", "设置已重置为默认", "warn");
-    return json({ ok: true });
+    let warning = "";
+    try {
+      if (await env.KV.get(K_WARP, "json")) {
+        const st = await rebuild(env, { ctx, origin, trigger: "reset" });
+        if (st.warnings && st.warnings.length) warning = st.warnings.join("；");
+      }
+    } catch (e) {
+      warning = String(e?.message || e);
+    }
+    return json({ ok: true, warning });
   }
   return json({ ok: false, error: "Not Found" }, 404);
 }
@@ -478,6 +612,9 @@ export default {
     const path = url.pathname;
     const method = req.method.toUpperCase();
     const ip = req.headers.get("cf-connecting-ip") || "0.0.0.0";
+    // 设置按需读取：登录页 / 未知路径等不需要设置的请求不再消耗一次 KV 读
+    let settingsPromise = null;
+    const loadSettings = () => (settingsPromise ||= getSettings(env));
     try {
       if (!env || !env.KV) return htmlRes(renderShell({ mode: "nokv" }), 500);
 
@@ -510,27 +647,22 @@ export default {
         }
       }
 
-      const settings = await getSettings(env);
+      // 登出：POST + CSRF 校验，避免被跨站 GET 图片强制踢下线
+      if (path === "/logout") {
+        if (method !== "POST") return new Response("Method Not Allowed", { status: 405, headers: SEC_HEADERS });
+        const csrf = checkCsrf(req, url);
+        if (!csrf.ok) return json({ ok: false, error: csrf.error }, 403);
+        return json({ ok: true }, 200, { "set-cookie": `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0` });
+      }
 
-      // VPNGate 节点源：内部 Token 鉴权 + 5 分钟缓存
+      // VPNGate 节点源：内部 Token 鉴权 + 缓存
       if (path === "/api/vpngate") {
         if (method !== "GET" && method !== "HEAD") return new Response("Method Not Allowed", { status: 405, headers: SEC_HEADERS });
+        const settings = await loadSettings();
         const tk = url.searchParams.get("token") || "";
         const ok = settings.mode === "mom" && settings.vgEnabled && settings.vgToken && safeEqual(tk, settings.vgToken);
         if (!ok) return notFound();
         return await handleVpngateRequest(req, ctx);
-      }
-
-      // 订阅路径（Clash / Shadowrocket / usque）
-      if (path === `/${settings.subPath}` && (method === "GET" || method === "HEAD")) {
-        return await handleSubscription(req, env, ctx, url, settings);
-      }
-
-      if (path === "/logout") {
-        return new Response(null, {
-          status: 302,
-          headers: { location: "/", "set-cookie": `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`, ...SEC_HEADERS }
-        });
       }
 
       if (path === "/login" && method === "POST") {
@@ -541,7 +673,10 @@ export default {
         if (!cred || !(await checkPassword(cred, String(body.password || "")))) {
           const n = await registerLoginFailure(env, ip);
           await addLog(env, "login", `登录失败（第 ${n} 次）`, "warn");
-          if (n >= 8) notifyAsync(env, ctx, settings, "登录限速", `IP ${ip} 连续失败 ${n} 次，已触发 15 分钟限流`);
+          if (n >= 8) {
+            const st = await loadSettings().catch(() => null);
+            if (st) notifyAsync(env, ctx, st, "登录限速", `IP ${ip} 连续失败 ${n} 次，已触发 15 分钟限流`);
+          }
           return json({ ok: false, error: "密码错误" }, 401);
         }
         await clearLoginFailures(env, ip);
@@ -551,8 +686,19 @@ export default {
       }
 
       if (path === "/api/setup" && method === "POST") {
+        const csrf = checkCsrf(req, url);
+        if (!csrf.ok) return json({ ok: false, error: csrf.error }, 403);
         if (await env.KV.get(K_CRED)) return json({ ok: false, error: "面板已初始化" }, 409);
+        const allowed = await loginAllowed(env, ip);
+        if (!allowed.ok) return json({ ok: false, error: `尝试次数过多，请 ${allowed.retry} 秒后再试` }, 429);
         const body = await readJson(req);
+        // 可选 SETUP_TOKEN：部署者预置初始化码，防止部署后被他人抢先认领
+        const expected = String(env.SETUP_TOKEN || "").trim();
+        if (expected && !safeEqual(String(body.setupToken || ""), expected)) {
+          const n = await registerLoginFailure(env, ip);
+          await addLog(env, "setup", `初始化码错误（第 ${n} 次）`, "warn");
+          return json({ ok: false, error: "初始化码不正确" }, 401);
+        }
         const vp = validatePassword(body.password);
         if (!vp.ok) return json({ ok: false, error: vp.msg }, 400);
         const claim = await env.KV.get(K_CLAIM);
@@ -562,6 +708,7 @@ export default {
           const cred = await makeCred(String(body.password));
           await env.KV.put(K_CRED, JSON.stringify(cred));
           await env.KV.delete(K_CLAIM);
+          await clearLoginFailures(env, ip);
           const token = await signToken(cred, true);
           await addLog(env, "setup", "管理面板初始化完成");
           return json({ ok: true }, 200, { "set-cookie": cookieHeader(token) });
@@ -582,6 +729,7 @@ export default {
 
       if (path === "/" && method === "GET") {
         if (!authed) return htmlRes(renderShell({ mode: "login" }));
+        const settings = await loadSettings();
         const boot = await buildOverview(env, { url, cred, settings });
         return htmlRes(renderShell({ mode: "app", boot }));
       }
@@ -592,7 +740,14 @@ export default {
           const csrf = checkCsrf(req, url);
           if (!csrf.ok) return json({ ok: false, error: csrf.error }, 403);
         }
+        const settings = await loadSettings();
         return await handleApi(req, env, ctx, url, path, method, { cred, settings, ip });
+      }
+
+      // 订阅路径（Clash / Shadowrocket / usque）放在已知路由之后，避免为静态页面读取设置
+      if (method === "GET" || method === "HEAD") {
+        const settings = await loadSettings();
+        if (path === `/${settings.subPath}`) return await handleSubscription(req, env, ctx, url, settings);
       }
 
       return notFound();
